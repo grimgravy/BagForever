@@ -2,7 +2,9 @@
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
--- style. Items are shown in a flat grid in bag order.
+-- style. Items are shown in a flat grid in bag order. The Bags
+-- window opens and closes during combat (always-shown frame,
+-- alpha toggled; see SyncBagsWindow).
 
 local ADDON_NAME = "BagForever"
 local VERSION = GetAddOnMetadata(ADDON_NAME, "Version") or "?"
@@ -66,6 +68,16 @@ local pendingBankRefresh = false
 local visuallyHidden = {}
 local pendingHide = {}
 local pendingShow = {}
+-- Bags window open state, separate from frame:IsShown(): since
+-- 1.3.0 the Bags frame is always shown (alpha 0 + click overlay
+-- when closed) so it can open during combat, where Show() of a
+-- secure-parent window is protected. bagsFrameHidden is true only
+-- when the frame is really hidden (default-bags mode); an external
+-- hide (e.g. another addon) sets bagsNeedsReshow so the loader can
+-- restore the always-shown state out of combat.
+local bagsOpen = false
+local bagsFrameHidden = false
+local bagsNeedsReshow = false
 
 local function DeferOrRun(action)
     if InCombatLockdown() then
@@ -90,6 +102,49 @@ local function RestoreVisual(window)
     end
 end
 
+-- Position a window's invisible click overlay over its rect and
+-- show it. Children keep their own mouse state (the secure slot
+-- buttons included), so without this an alpha-0 window would
+-- still take clicks on invisible buttons. The overlay is an
+-- insecure UIParent frame, so showing/moving it is safe in
+-- combat; the window itself cannot move or resize in combat, so
+-- the copied rect stays correct.
+local function ShowOverlay(window)
+    local overlay = window.combatOverlay
+    if not overlay then return end
+    local left, bottom = window:GetLeft(), window:GetBottom()
+    if left and bottom then
+        local scale = window:GetEffectiveScale()
+            / UIParent:GetEffectiveScale()
+        overlay:ClearAllPoints()
+        overlay:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
+            left * scale, bottom * scale)
+        overlay:SetWidth(window:GetWidth() * scale)
+        overlay:SetHeight(window:GetHeight() * scale)
+        overlay:Show()
+    end
+end
+
+-- Apply bagsOpen to the always-shown Bags frame: alpha 1 and no
+-- overlay when open, alpha 0 plus click overlay when closed.
+-- SetAlpha is not protected, so this works in combat. If the
+-- frame is really hidden (default mode / external hide), the
+-- overlay stays off so it does not block clicks for nothing.
+local function SyncBagsWindow()
+    if not frame then return end
+    if bagsOpen then
+        frame:SetAlpha(1)
+        if frame.combatOverlay then frame.combatOverlay:Hide() end
+    else
+        frame:SetAlpha(0)
+        if frame:IsShown() then
+            ShowOverlay(frame)
+        elseif frame.combatOverlay then
+            frame.combatOverlay:Hide()
+        end
+    end
+end
+
 local function VisualHide(window)
     visuallyHidden[window] = true
     pendingHide[window] = true
@@ -97,26 +152,8 @@ local function VisualHide(window)
     -- NOTE: no EnableMouse(false) here - on a window containing
     -- secure buttons that call is protected in combat and was
     -- the "Interface action failed because of an AddOn" error.
-    -- The overlay below absorbs clicks instead.
-    -- Children keep their own mouse state (the secure slot
-    -- buttons included), so an invisible overlay matching the
-    -- window rect absorbs clicks/wheel instead of letting them
-    -- hit invisible buttons. Its rect is copied now; the window
-    -- cannot move or resize during combat, so it stays correct.
-    local overlay = window.combatOverlay
-    if overlay then
-        local left, bottom = window:GetLeft(), window:GetBottom()
-        if left and bottom then
-            local scale = window:GetEffectiveScale()
-                / UIParent:GetEffectiveScale()
-            overlay:ClearAllPoints()
-            overlay:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
-                left * scale, bottom * scale)
-            overlay:SetWidth(window:GetWidth() * scale)
-            overlay:SetHeight(window:GetHeight() * scale)
-            overlay:Show()
-        end
-    end
+    -- The overlay absorbs clicks instead.
+    ShowOverlay(window)
     if window == frame and searchBox then
         searchBox:ClearFocus()
     elseif window == bankFrame and bankSearchBox then
@@ -126,6 +163,25 @@ local function VisualHide(window)
 end
 
 local function ShowWindow(window)
+    if window == frame then
+        -- Bags: always-shown frame, opening is just alpha, so it
+        -- works in combat and shows the last laid-out grid (safe
+        -- visuals refresh in combat; structure on combat end).
+        bagsOpen = true
+        bagsFrameHidden = false
+        if not frame:IsShown() then
+            -- Really hidden (default mode toggled in combat, or
+            -- an external hide): Show() is protected in combat,
+            -- so the loader restores it when combat ends.
+            bagsNeedsReshow = true
+            if not InCombatLockdown() then
+                bagsNeedsReshow = false
+                frame:Show()
+            end
+        end
+        SyncBagsWindow()
+        return
+    end
     if visuallyHidden[window] then
         -- Still technically shown, just invisible: bringing it
         -- back needs no protected call, even in combat.
@@ -151,6 +207,13 @@ local function ShowWindow(window)
 end
 
 local function HideWindow(window)
+    if window == frame then
+        bagsOpen = false
+        if searchBox then searchBox:ClearFocus() end
+        GameTooltip:Hide()
+        SyncBagsWindow()
+        return
+    end
     if pendingShow[window] then
         pendingShow[window] = nil
         return
@@ -172,7 +235,7 @@ end
 -- Invisible click blocker shown over a visually hidden window.
 local function CreateCombatOverlay(window)
     local overlay = CreateFrame("Frame", nil, UIParent)
-    overlay:SetFrameStrata("DIALOG")
+    overlay:SetFrameStrata("HIGH")
     overlay:SetFrameLevel(200)
     overlay:SetWidth(100)
     overlay:SetHeight(100)
@@ -629,7 +692,7 @@ local function Refresh()
         -- only safe visuals (icon, count, border, cooldown, dim)
         -- update now, so looting/cooldowns still show correctly.
         pendingRefresh = true
-        if frame and frame:IsShown() and not visuallyHidden[frame] then
+        if frame and bagsOpen and frame:IsShown() then
             for _, button in ipairs(buttons) do
                 if button.bag and button:IsShown() then
                     UpdateButton(button, button.bag, button.slot,
@@ -639,8 +702,10 @@ local function Refresh()
         end
         return
     end
-    if not frame or not frame:IsShown()
-        or visuallyHidden[frame] then return end
+    if not frame then return end
+    -- Lay out even while closed (alpha 0) out of combat, so the
+    -- grid and secure attributes are current if the window is
+    -- opened during combat, when layout is protected.
 
     local slots, total, free = CollectSlots({ 0, 1, 2, 3, 4 })
     local cols
@@ -671,6 +736,9 @@ local function Refresh()
     else
         junkButton:Enable()
     end
+    -- Window may have resized; keep the closed-state overlay
+    -- matched to the new rect.
+    if not bagsOpen then SyncBagsWindow() end
 end
 
 -- Bank container (-1) plus the bank bags the player has purchased
@@ -901,7 +969,7 @@ local function StartSort(kind)
         bagIds = BankBagIds()
     else
         if not frame then return end
-        if not frame:IsShown() or visuallyHidden[frame] then
+        if not bagsOpen then
             ShowWindow(frame)
             Refresh()
         end
@@ -965,7 +1033,7 @@ local function SortTick()
             StopSort("Sort stopped.")
             return
         end
-    elseif not frame or not frame:IsShown() then
+    elseif not frame or not bagsOpen then
         StopSort("Sort stopped.")
         return
     end
@@ -1176,11 +1244,13 @@ local function RestoreBankPosition()
 end
 
 local function Toggle()
-    if visuallyHidden[frame] then
-        ShowWindow(frame)
-        Refresh()
-    elseif frame:IsShown() or pendingShow[frame] then
+    if bagsOpen then
         HideWindow(frame)
+        -- No OnHide fires for the always-shown frame, so stop a
+        -- running bags sort here (closing used to do it).
+        if sortState and sortState.kind == "bags" then
+            StopSort("Sort stopped.")
+        end
     else
         ShowWindow(frame)
         Refresh()
@@ -1387,18 +1457,24 @@ local function CreateMainFrame()
     frame:SetScript("OnUpdate", OnUpdate)
     frame:SetScript("OnShow", Refresh)
     frame:SetScript("OnHide", function()
-        -- Esc (UISpecialFrames, secure path) can hide the window
-        -- in combat even while visually hidden; reset alpha/mouse
-        -- so the next open is normal.
-        if visuallyHidden[frame] then RestoreVisual(frame) end
-        pendingShow[frame] = nil
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
         end
+        if bagsFrameHidden then return end
+        -- External hide of the always-shown frame: treat as
+        -- closed and let the loader restore it (alpha 0) out of
+        -- combat, since Show() is protected under lockdown.
+        bagsOpen = false
+        bagsNeedsReshow = true
+        if frame.combatOverlay then frame.combatOverlay:Hide() end
     end)
-    frame:Hide()
     CreateCombatOverlay(frame)
-    table.insert(UISpecialFrames, "BagForeverFrame")
+    -- Deliberately NOT in UISpecialFrames: the frame is always
+    -- shown (alpha 0 when closed), so Esc would consume every
+    -- press closing an already-closed window and never reach
+    -- the game menu / target clear. Esc therefore does not
+    -- close Bags; B, the bag bar and the close button do, in
+    -- and out of combat. (Bank keeps UISpecialFrames/Esc.)
 
     local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", PADDING + 4, -14)
@@ -1453,6 +1529,18 @@ local function CreateMainFrame()
     end)
 
     RestorePosition()
+    -- Always-shown from the start, closed: alpha 0 + overlay.
+    -- In default-bags mode stay really hidden instead, so the
+    -- overlay does not block clicks while BagForever is off.
+    bagsOpen = false
+    if GetDB().useDefault then
+        bagsFrameHidden = true
+        frame:Hide()
+    else
+        frame:Show()
+        SyncBagsWindow()
+        Refresh()
+    end
 end
 
 StaticPopupDialogs["BAGFOREVER_BUY_BANK_SLOT"] = {
@@ -1619,7 +1707,7 @@ local function CreateBankFrame()
             bankOpen = true
             if not GetDB().useDefault then
                 if SuppressDefaultBank then SuppressDefaultBank() end
-                if not frame:IsShown() then
+                if not bagsOpen then
                     bagsOpenedForBank = true
                     ShowWindow(frame)
                 end
@@ -1730,6 +1818,17 @@ local function InstallHooks()
 end
 
 local loader = CreateFrame("Frame")
+-- Restore the always-shown Bags frame after an external hide,
+-- once out of combat (Show() is protected under lockdown).
+loader:SetScript("OnUpdate", function()
+    if bagsNeedsReshow and frame and not bagsFrameHidden
+        and not InCombatLockdown() and not frame:IsShown() then
+        bagsNeedsReshow = false
+        frame:Show()
+        SyncBagsWindow()
+        Refresh()
+    end
+end)
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("PLAYER_REGEN_ENABLED")
 loader:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -1757,7 +1856,7 @@ loader:SetScript("OnEvent", function(_, event, ...)
         -- runs when combat ends if a window is open.
         if searchBox then searchBox:ClearFocus() end
         if bankSearchBox then bankSearchBox:ClearFocus() end
-        if frame and frame:IsShown() then pendingRefresh = true end
+        if frame and bagsOpen then pendingRefresh = true end
         if bankFrame and bankFrame:IsShown() then
             pendingBankRefresh = true
         end
@@ -1809,6 +1908,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             bankFrame:SetScale(1)
             RestorePosition()
             RestoreBankPosition()
+            SyncBagsWindow()
         end)
         Print("Position reset.")
     elseif msg == "default" then
@@ -1816,21 +1916,39 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         db.useDefault = not db.useDefault
         if db.useDefault then
             Print("Default game bags enabled. /bagforever default to switch back.")
+            HideWindow(frame)
+            -- Really hide the always-shown frame in default mode
+            -- so its closed-state overlay does not block clicks;
+            -- Hide() is protected in combat, so defer it there
+            -- (alpha 0 + overlay until combat ends).
+            DeferOrRun(function()
+                if GetDB().useDefault then
+                    bagsFrameHidden = true
+                    bagsNeedsReshow = false
+                    if frame.combatOverlay then
+                        frame.combatOverlay:Hide()
+                    end
+                    frame:Hide()
+                end
+            end)
             if bankOpen then
                 bankClosingFromEvent = true
                 HideWindow(bankFrame)
                 bankClosingFromEvent = false
-                HideWindow(frame)
                 if RestoreDefaultBank then RestoreDefaultBank() end
             end
         else
             Print("BagForever enabled on the B key and bag bar.")
+            bagsFrameHidden = false
             if bankOpen then
                 if SuppressDefaultBank then SuppressDefaultBank() end
                 ShowWindow(frame)
                 ShowWindow(bankFrame)
                 Refresh()
                 RefreshBank()
+            elseif not frame:IsShown() then
+                -- restore always-shown closed state
+                bagsNeedsReshow = true
             end
         end
     elseif msg == "scale" or msg:match("^scale%s") then
@@ -1840,6 +1958,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             DeferOrRun(function()
                 frame:SetScale(value)
                 bankFrame:SetScale(value)
+                SyncBagsWindow()
             end)
             Print("Scale: " .. value)
         else

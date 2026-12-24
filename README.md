@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.2.5
+Version: 1.3.0
 
 ## Install
 
@@ -48,7 +48,9 @@ Version: 1.2.5
   name, with empty slots at the end. Items move one at a time;
   closing the window stops the sort.
 - Draggable windows; positions and scale are remembered per account
-  (`BagForeverDB` SavedVariables). Esc closes a window.
+  (`BagForeverDB` SavedVariables). The Bags window opens and
+  closes during combat (B, bag bar or close button); Esc closes
+  the Bank window but not Bags (see Notes).
 - Bags open automatically when you talk to a merchant.
 
 ## Bank
@@ -93,15 +95,23 @@ Version: 1.2.5
   right-click item use, selling and bag/bank moves run through
   the secure path, so usable items (pets, consumables, quest
   items) do not trigger the "blocked from an action only
-  available to the Blizzard UI" error. Because secure frames
-  cannot be reconfigured in combat, opening a closed window,
-  structural grid refresh, sorting and selling junk are deferred or
-  paused until combat ends (icons, counts and cooldowns still
-  update visually in combat); right-click use of items already
-  shown keeps working in combat. Closing a window that is
-  already open works instantly in combat (B, close button or
-  Esc): it disappears right away and is really hidden when
-  combat ends, and pressing B again in combat brings it back.
+  available to the Blizzard UI" error. Secure frames cannot be
+  shown, hidden or reconfigured in combat, so the Bags window
+  is always shown internally and opening/closing it only
+  changes its transparency — B, the bag bar and the close
+  button work in combat, and right-click item use works there
+  too. Structural grid refresh (layout, slot attributes),
+  sorting and selling junk are still deferred or paused until
+  combat ends; icons, counts, cooldowns and search/filter
+  dimming update visually in combat, and opening in combat
+  shows the last laid-out grid. Two caveats: Esc does not
+  close the Bags window (an always-shown window in
+  UISpecialFrames would swallow every Esc press, even while
+  closed), and while Bags is closed an invisible click
+  blocker covers exactly the window's rectangle so clicks
+  cannot hit invisible item buttons — park the window at a
+  screen edge if that area matters. The Bank window is
+  unchanged (banking does not work in combat anyway).
 
 - The installed version is shown next to the "Bags" title.
   Addons cannot access the internet, so update notification
