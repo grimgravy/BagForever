@@ -5,14 +5,12 @@
 -- style. Items are shown in a flat grid in bag order. By
 -- default combat-open mode is on: the Bags window is always
 -- shown internally with alpha toggled so it opens instantly
--- in combat. An invisible right-click blocker (overlay)
--- covers the grid while closed so clicks cannot use invisible
--- items; it is manual: /bagforever overlay toggles it (default
--- on). With it off, slot hit rects shrink to nothing while
--- closed so clicks reach creatures behind it instead. The
--- clean mode
--- (/bagforever combatopen) really shows/hides instead, at
--- the cost of opening in combat waiting for combat to end.
+-- in combat. There is no invisible click blocker: slot hit
+-- rects shrink to nothing while closed (applied out of
+-- combat) so clicks reach creatures and other frames behind
+-- it instead. The clean mode (/bagforever combatopen) really
+-- shows/hides instead, at the cost of opening in combat
+-- waiting for combat to end.
 
 local ADDON_NAME = "BagForever"
 local VERSION = GetAddOnMetadata(ADDON_NAME, "Version") or "?"
@@ -70,10 +68,8 @@ local pendingBankRefresh = false
 -- Hide() of a secure-parent window is protected in combat, and so
 -- is EnableMouse on it, but SetAlpha is not, so the window can
 -- disappear immediately and be really hidden when combat ends.
--- The invisible click overlay is manual (/bagforever overlay,
--- default on): it blocks right clicks on invisible slots, but
--- can also block selecting mobs/players and clicking other
--- addons behind the closed window, so Alan can turn it off.
+-- There is no invisible click blocker; closed-state slot hit
+-- rects shrink instead (see SetSlotHitRects).
 -- pendingShow tracks a Show
 -- queued for combat end so a second toggle can cancel it instead
 -- of queueing another Show.
@@ -338,97 +334,24 @@ local function RegisterMouseControl(window, control)
     window.bfMouseControls[#window.bfMouseControls + 1] = control
 end
 
--- Manual invisible overlay: a right-click blocker over the
--- grid while the window is closed (combat-open alpha-0 Bags,
--- or a visual hide in combat), so right clicks cannot use
--- invisible secure slot items and slots stay clickable the
--- moment the window opens in combat. It can also block
--- selecting creatures / clicking Healium, Addon Control or a
--- Lua error window behind the closed bags, so it is a manual
--- toggle: /bagforever overlay (SavedVariables overlayEnabled,
--- default ON; put the command in a macro on the action bar
--- for one-click switching). With the overlay OFF there is no
--- blocker and slot hit rects shrink to nothing while closed
--- instead (see SetSlotHitRects), so clicks pass through.
--- The overlay is an insecure UIParent button, never anchored
--- to the protected window (anchoring would protect it too);
--- its rect is copied from the scroll area. Showing/hiding it
--- is safe in combat, so the toggle applies immediately.
-local function OverlayEnabled()
-    return GetDB().overlayEnabled ~= false
-end
-
-local function PositionOverlay(window)
-    local overlay = window and window.bfOverlay
-    if not overlay then return end
-    local target = window.scroll or window
-    local left, bottom = target:GetLeft(), target:GetBottom()
-    local width, height = target:GetWidth(), target:GetHeight()
-    if not left or not bottom or not width or not height
-        or width <= 0 or height <= 0 then
-        return
-    end
-    local scale = target:GetEffectiveScale()
-        / UIParent:GetEffectiveScale()
-    overlay:ClearAllPoints()
-    overlay:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
-        left * scale, bottom * scale)
-    overlay:SetWidth(width * scale)
-    overlay:SetHeight(height * scale)
-    overlay:SetFrameStrata("MEDIUM")
-    overlay:SetFrameLevel(window:GetFrameLevel() + 50)
-end
-
-local function SyncOverlay(window)
-    local overlay = window and window.bfOverlay
-    if not overlay then return end
-    local closedVisual = false
-    if window == frame then
-        closedVisual = visuallyHidden[frame]
-            or (CombatOpenEnabled() and not bagsOpen
-                and not GetDB().useDefault and frame:IsShown())
-    elseif window == bankFrame then
-        closedVisual = visuallyHidden[bankFrame] and true or false
-    end
-    if OverlayEnabled() and closedVisual then
-        PositionOverlay(window)
-        overlay:Show()
-    else
-        overlay:Hide()
-    end
-end
-
-local function CreateOverlay(window)
-    local overlay = CreateFrame("Button", nil, UIParent)
-    overlay:SetFrameStrata("MEDIUM")
-    overlay:RegisterForClicks("RightButtonDown", "RightButtonUp")
-    overlay:EnableMouse(true)
-    overlay:EnableMouseWheel(false)
-    overlay:Hide()
-    window.bfOverlay = overlay
-    return overlay
-end
-
--- Slot hit rects: with the overlay ON they stay normal always
--- (the overlay guards closed slots, and opening in combat has
--- clickable slots immediately). With the overlay OFF they
--- shrink to nothing while the window is closed, so clicks on
--- a creature behind a closed (alpha-0, combat-open) window
--- reach the world instead of landing on invisible secure slot
--- buttons. Children keep their own mouse state, so disabling
+-- Slot hit rects shrink to nothing while the window is
+-- closed, so clicks on a creature behind a closed (alpha-0,
+-- combat-open) window reach the world instead of landing on
+-- invisible secure slot buttons; there is no invisible click
+-- blocker. Children keep their own mouse state, so disabling
 -- the window frame's mouse alone does not free the grid area.
 -- SetHitRectInsets on secure buttons is protected in combat,
 -- so it is deferred under lockdown and recomputes the open
--- state when it runs. Consequence with overlay OFF: closing
--- out of combat frees the grid immediately, but opening in
--- combat after that leaves slots unclickable until combat
--- ends (hit rects restore then); closing in combat keeps
--- slot hit rects until combat ends.
+-- state when it runs. Consequence: closing out of combat
+-- frees the grid immediately, but opening in combat after
+-- that leaves slots unclickable until combat ends (hit rects
+-- restore then); closing in combat keeps slot hit rects --
+-- and the risk that a right click exactly on an invisible
+-- secure slot uses the item -- until combat ends.
 local function SetSlotHitRects(window)
     local store = (window == bankFrame) and bankButtons or buttons
     DeferOrRun(function()
-        local inset = (OverlayEnabled()
-            or WindowIsOpen(window)) and 0 or 1000
+        local inset = WindowIsOpen(window) and 0 or 1000
         for _, button in ipairs(store) do
             button:SetHitRectInsets(inset, inset, inset, inset)
         end
@@ -451,7 +374,6 @@ local function SetWindowMouseState(window)
         end
     end)
     SetSlotHitRects(window)
-    SyncOverlay(window)
 end
 
 local function RestoreVisual(window)
@@ -465,23 +387,20 @@ end
 -- Apply bagsOpen to the Bags frame.
 -- Combat-open mode: always-shown frame, alpha 1 when open,
 -- alpha 0 when closed (SetAlpha is not protected, so this
--- works in combat). The manual overlay (default on) blocks
--- right clicks over the closed grid; with it off, closed-
--- state slot hit rects shrink instead (see SetSlotHitRects).
+-- works in combat). Closed-state slot hit rects shrink so
+-- clicks pass through (see SetSlotHitRects).
 -- Default mode: no alpha trick. Open
 -- means really shown at alpha 1; closed means really hidden
 -- (HideWindow does that), except for the brief visual hide
 -- when closing during combat, where alpha 0 + hidden text
 -- regions stand in until the real Hide on combat end. The
--- manual overlay covers the grid then too if enabled; with
--- it off, the only risk in that
+-- only risk in that
 -- brief window is a right click landing exactly on an
 -- invisible secure slot and using the item; insecure slot
 -- interactions are guarded by WindowIsOpen.
 local function SyncBagsWindow()
     if not frame then return end
     if GetDB().useDefault then
-        SyncOverlay(frame)
         return
     end
     if CombatOpenEnabled() then
@@ -529,9 +448,7 @@ local function VisualHide(window)
     -- NOTE: no EnableMouse(false) here - on a window containing
     -- secure buttons that call is protected in combat and was
     -- the "Interface action failed because of an AddOn" error.
-    -- The manual overlay (default on) blocks right clicks
-    -- over the grid during the visual hide; with it off,
-    -- hit-rect shrinking is deferred in combat, so for the
+    -- Hit-rect shrinking is deferred in combat, so for the
     -- brief visual hide a right click exactly on an invisible
     -- secure slot could use the item until combat ends.
     if window == frame and searchBox then
@@ -567,7 +484,7 @@ local function ShowWindow(window)
             SyncBagsWindow()
             return
         end
-        -- Default mode: real Show/Hide, no invisible blocker.
+        -- Default mode: real Show/Hide.
         bagsNeedsReshow = false
         if visuallyHidden[frame] then
             -- Closed visually during this combat and reopened:
@@ -638,7 +555,7 @@ local function HideWindow(window)
             SyncBagsWindow()
             return
         end
-        -- Default mode: really hide, no invisible blocker left behind.
+        -- Default mode: really hide.
         if pendingShow[frame] then
             -- Cancel an open queued for combat end.
             pendingShow[frame] = nil
@@ -652,7 +569,7 @@ local function HideWindow(window)
         end
         if InCombatLockdown() then
             -- Real Hide() is protected in combat: visual alpha
-            -- hide (no invisible blocker) until combat ends, when the
+            -- hide until combat ends, when the
             -- loader really hides it.
             if not visuallyHidden[frame] then
                 VisualHide(frame)
@@ -726,7 +643,7 @@ local function ApplyCombatOpenMode()
         SyncBagsWindow()
     else
         -- Default: really shown when open, really hidden when
-        -- closed, no invisible blocker either way.
+        -- closed.
         if visuallyHidden[frame] then RestoreVisual(frame) end
         if bagsOpen then
             if not frame:IsShown() then frame:Show() end
@@ -1138,8 +1055,7 @@ local function CreateSlotButton(parent, store, index)
     button:SetBackdropBorderColor(0.2, 0.2, 0.2, 1)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
-    local hitInset = (OverlayEnabled()
-        or WindowIsOpen(button.bfWindow)) and 0 or 1000
+    local hitInset = WindowIsOpen(button.bfWindow) and 0 or 1000
     button:SetHitRectInsets(hitInset, hitInset, hitInset, hitInset)
     button:SetAttribute("type1", nil)
     button:SetAttribute("type2", RightClickType2())
@@ -1237,7 +1153,6 @@ local function LayoutGrid(window, store, slots, text,
     if scrollBar then
         if scrolling then scrollBar:Show() else scrollBar:Hide() end
     end
-    PositionOverlay(window)
     local maxScroll = math.max(0, contentHeight - visibleHeight)
     if scroll:GetVerticalScroll() > maxScroll then
         scroll:SetVerticalScroll(maxScroll)
@@ -2021,7 +1936,6 @@ local function CreateScrollArea(window, onDragStop)
     end)
     window.scroll = scroll
     window.scrollChild = child
-    CreateOverlay(window)
     return scroll
 end
 
@@ -2268,8 +2182,8 @@ local function CreateBankFrame()
         end
     end)
     bankFrame:Hide()
-    -- Bank really hides; only a visual hide in combat uses
-    -- the manual overlay (same /bagforever overlay toggle).
+    -- Bank really hides; a visual hide in combat shrinks
+    -- slot hit rects when combat ends (see SetSlotHitRects).
     table.insert(UISpecialFrames, "BagForeverBankFrame")
 
     local title = bankFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -2716,7 +2630,6 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         local sample = buttons[1]
         Print("debug v" .. VERSION
             .. " combatOpen=" .. tostring(CombatOpenEnabled())
-            .. " overlay=" .. tostring(OverlayEnabled())
             .. " bagsOpen=" .. tostring(bagsOpen)
             .. " shown=" .. tostring(frame and frame:IsShown())
             .. " context=" .. (#contexts > 0
@@ -2728,40 +2641,14 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             .. " type=" .. tostring(
                 sample and sample:GetAttribute("type"))
             .. " buttons=" .. #buttons)
-    elseif msg == "overlay" then
-        local db = GetDB()
-        db.overlayEnabled = not OverlayEnabled()
-        if db.overlayEnabled then
-            Print("Overlay ON: invisible right-click blocker "
-                .. "over the closed grid (slots clickable when "
-                .. "opened in combat). /bagforever overlay to "
-                .. "turn off. Tip: put /bagforever overlay in "
-                .. "a macro on your action bar.")
-        else
-            Print("Overlay OFF: no invisible blocker - clicks "
-                .. "pass through the closed bags to creatures, "
-                .. "Healium, Addon Control and error windows. "
-                .. "Slots opened in combat stay unclickable "
-                .. "until combat ends.")
-        end
-        -- Overlay show/hide is safe in combat (insecure frame),
-        -- so this applies immediately; hit-rect changes defer.
-        if frame then
-            SyncOverlay(frame)
-            SetSlotHitRects(frame)
-        end
-        if bankFrame then
-            SyncOverlay(bankFrame)
-            SetSlotHitRects(bankFrame)
-        end
     elseif msg == "combatopen" then
         local db = GetDB()
         db.combatOpen = not db.combatOpen
         if db.combatOpen then
             Print("Combat-open ON: bags open instantly in combat. "
                 .. "Esc does not close Bags in this mode. "
-                .. "/bagforever overlay toggles the invisible "
-                .. "right-click blocker over the closed grid.")
+                .. "No invisible blocker: clicks pass through "
+                .. "the closed bags.")
         else
             Print("Combat-open OFF: bags really hide when closed "
                 .. "(no invisible click area, Esc closes Bags); "
@@ -2781,8 +2668,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         Print("/bagforever - toggle | sort - sort bags | "
             .. "sortbank - sort bank | reset - position | "
             .. "default - default bags | combatopen - open in "
-            .. "combat toggle | overlay - invisible blocker "
-            .. "toggle | scale 1.2 - size | "
+            .. "combat toggle | scale 1.2 - size | "
             .. "version - version and download link | debug - diagnostics")
     else
         Toggle()

@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.3
+Version: 1.4.4
 
 ## Install
 
@@ -56,17 +56,13 @@ Version: 1.4.3
   closing the window stops the sort.
 - Draggable windows; positions and scale are remembered per account
   (`BagForeverDB` SavedVariables). By default combat-open mode
-  is on: the Bags window opens instantly even during combat,
-  with an invisible right-click blocker (overlay) over the
-  closed grid so clicks cannot use invisible items. The
-  overlay is manual: `/bagforever overlay` toggles it on/off
-  (default on, saved; tip: put the command in a macro on your
-  action bar for one-click switching). Turn it off when it
-  blocks selecting creatures or clicking Healium, Addon
-  Control or a Lua error window behind the closed bags —
-  with it off, slot hit rects shrink to nothing while closed
-  so clicks pass through instead. Esc does not close Bags in
-  combat-open mode.
+  is on: the Bags window opens instantly even during combat.
+  There is no invisible click blocker over the closed bags:
+  slot hit rects shrink to nothing while closed (applied out
+  of combat), so selecting creatures and clicking Healium,
+  Addon Control or a Lua error window behind the closed bags
+  works normally. Esc does not close Bags in combat-open
+  mode.
   `/bagforever combatopen` toggles to the clean mode instead —
   the window really hides when closed, with no invisible click
   area, and Esc closes it, but opening during combat waits
@@ -102,11 +98,6 @@ Version: 1.4.3
   and bank window (run again to return to BagForever)
 - `/bagforever combatopen` — toggle combat-open mode (default
   on; see Notes for the tradeoff)
-- `/bagforever overlay` — toggle the invisible right-click
-  blocker over the closed grid (default on; turn off when it
-  blocks creatures/Healium/Addon Control/error windows behind
-  the closed bags; macro tip: put `/bagforever overlay` in a
-  macro on your action bar)
 - `/bagforever scale 1.2` — set window scale (0.5 to 2, both windows)
 - `/bagforever scan` — list grey items and quality counts in chat
   (diagnostic for Sell junk)
@@ -132,40 +123,32 @@ Version: 1.4.3
   which forces a choice, made with `/bagforever combatopen`:
   - **Clean mode (combat-open off):** the Bags window really
     shows/hides like the default bags. While closed there is
-    no invisible window or click blocker on screen, so
+    no invisible window on screen, so
     selecting mobs/players, healing frames and other addons
     (e.g. Addon Control Panel) are never blocked, and Esc
     closes Bags. The tradeoff: pressing B during combat
     queues the window to open when combat ends. Closing
     during combat hides it visually at once (transparency)
-    and really hides it when combat ends; the manual overlay
-    covers the grid in that brief window if enabled. With the
-    overlay off there is no click blocker, so a right click
-    landing exactly on an invisible slot could use that item
+    and really hides it when combat ends. There is no click
+    blocker in that brief window, so a right click landing
+    exactly on an invisible slot could use that item
     (insecure interactions like pickup/split/link are guarded
     and do nothing while closed).
   - **Default (combat-open on):** the Bags window is always shown
     internally and opening/closing only changes its
     transparency, so B, the bag bar and the close button work
-    instantly in combat, with slots clickable immediately.
-    While closed, a manual invisible overlay blocks right
-    clicks over the grid so invisible items cannot be used.
-    It can also block selecting creatures or clicking
-    Healium, Addon Control or a Lua error window behind the
-    closed bags — toggle it with `/bagforever overlay`
-    (default on, saved, applies immediately even in combat;
-    macro tip: put the command on your action bar). With the
-    overlay off there is no blocker: slot hit rects shrink to
-    nothing while closed (applied out of combat) so clicks
-    pass through to creatures and other frames, but because
-    hit-rect changes on secure buttons are protected in
-    combat, opening in combat after closing out of combat
-    leaves slots unclickable until combat ends, and closing
-    in combat keeps slot hit rects (and the right-click
-    invisible-item risk) until combat ends. Tradeoff either
-    way: Esc does not close Bags in combat-open mode (an
-    always-shown window in UISpecialFrames would swallow
-    every Esc press).
+    instantly in combat. There is no invisible click blocker:
+    slot hit rects shrink to nothing while closed (applied
+    out of combat), so clicks pass through to creatures,
+    Healium, Addon Control and Lua error windows behind the
+    closed bags. Because hit-rect changes on secure buttons
+    are protected in combat, opening in combat after closing
+    out of combat leaves slots unclickable until combat ends,
+    and closing in combat keeps slot hit rects (and the risk
+    that a right click exactly on an invisible slot uses the
+    item) until combat ends. Esc does not close Bags in
+    combat-open mode (an always-shown window in
+    UISpecialFrames would swallow every Esc press).
   Toggling the mode during combat applies when combat ends.
   Either way, structural grid refresh (layout, slot
   attributes), sorting and selling junk are deferred or
@@ -175,9 +158,9 @@ Version: 1.4.3
   transparent, because the coin icons embedded in the money
   text ignore frame transparency and would otherwise stay
   visible on screen. The Bank window really shows/hides in
-  both modes (banking does not work in combat anyway); only
-  its brief visual hide in combat uses the manual overlay,
-  following the same `/bagforever overlay` toggle.
+  both modes (banking does not work in combat anyway); its
+  brief visual hide in combat shrinks slot hit rects when
+  combat ends, like the Bags window.
 
 - The installed version is shown next to the "Bags" title.
   Addons cannot access the internet, so update notification
