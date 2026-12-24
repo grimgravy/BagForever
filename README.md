@@ -8,8 +8,9 @@ matching "Bank" window. UI text is in English.
 
 ## Install
 
-1. Copy the `BagForever` folder into `Interface/AddOns/` in your
-   WoW 3.3.5 folder, so you end up with
+1. Create a `BagForever` folder inside `Interface/AddOns/` in your
+   WoW 3.3.5 folder and put `BagForever.lua` and `BagForever.toc`
+   inside it, so you end up with
    `Interface/AddOns/BagForever/BagForever.toc`.
 2. Log in (or `/reload` if you are already in game) and make sure
    BagForever is enabled on the character select AddOns list.
