@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.19
+Version: 1.4.20
 
 ## Install
 
@@ -57,7 +57,10 @@ Version: 1.4.19
   Shift+right-click splits a stack; Shift+left-click copies
   the item -- linking it in chat while the chat edit box is
   open, or filling the auction search box with the item name
-  on the Browse tab. Ctrl-click to dress up,
+  on the Browse tab. Holding Shift (or Alt) while hovering an
+  equippable item compares it with the equipped item(s),
+  including the stat change if you equip it (green gains,
+  red losses). Ctrl-click to dress up,
   Alt-click also splits a stack. Hover for the normal
   item tooltip, with the default context cursors: the sell
   (coin bag) cursor over a sellable item at a merchant, and the
@@ -209,5 +212,7 @@ Version: 1.4.19
   manually for updates.
 
 Alt+click an equippable item in the bags to equip/swap it;
-hold Alt while hovering to compare with the equipped item(s),
-including the stat change if you equip it (green gains, red losses).
+hold Shift or Alt while hovering to compare with the equipped
+item(s), including the stat change if you equip it (green
+gains, red losses). Shift+left-click still copies/links the
+item and Shift+right-click still splits a stack.

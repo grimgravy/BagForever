@@ -201,9 +201,10 @@ local function UpdateHoverCursor()
 end
 
 
--- Alt-hover comparison: show equipped item(s) for the hovered
--- bag item in the ShoppingTooltip frames, like holding Alt in
--- the default bags. Manual implementation (ShoppingTooltip_
+-- Shift/Alt-hover comparison: show equipped item(s) for the
+-- hovered bag item in the ShoppingTooltip frames, like holding
+-- Shift (or Alt) in the default bags. Manual implementation
+-- (ShoppingTooltip_
 -- SetCompareItem is not relied on); guarded if frames missing.
 local EQUIP_SLOTS = {
     INVTYPE_HEAD = {1}, INVTYPE_NECK = {2}, INVTYPE_SHOULDER = {3},
@@ -220,7 +221,7 @@ local EQUIP_SLOTS = {
 }
 
 -- Stat difference between a candidate item and the equipped one,
--- shown under the comparison tooltip while holding Alt.
+-- shown under the comparison tooltip while holding Shift/Alt.
 local STAT_NAMES = {
     ITEM_MOD_STRENGTH_SHORT = "Strength",
     ITEM_MOD_AGILITY_SHORT = "Agility",
@@ -284,7 +285,8 @@ local function HideCompareTooltips()
 end
 local function ShowCompareTooltips(button)
     HideCompareTooltips()
-    if not IsAltKeyDown() or not button or not button.link then return end
+    if not (IsShiftKeyDown() or IsAltKeyDown())
+        or not button or not button.link then return end
     if not ShoppingTooltip1 then return end
     local equipLoc = select(9, GetItemInfo(button.link))
     local slots = equipLoc and EQUIP_SLOTS[equipLoc]
