@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.20
+Version: 1.4.21
 
 ## Install
 
@@ -57,7 +57,7 @@ Version: 1.4.20
   Shift+right-click splits a stack; Shift+left-click copies
   the item -- linking it in chat while the chat edit box is
   open, or filling the auction search box with the item name
-  on the Browse tab. Holding Shift (or Alt) while hovering an
+  on the Browse tab. Holding Shift while hovering an
   equippable item compares it with the equipped item(s),
   including the stat change if you equip it (green gains,
   red losses). Ctrl-click to dress up,
@@ -212,7 +212,7 @@ Version: 1.4.20
   manually for updates.
 
 Alt+click an equippable item in the bags to equip/swap it;
-hold Shift or Alt while hovering to compare with the equipped
+hold Shift while hovering to compare with the equipped
 item(s), including the stat change if you equip it (green
 gains, red losses). Shift+left-click still copies/links the
 item and Shift+right-click still splits a stack.
