@@ -1217,7 +1217,12 @@ local function ButtonPreClick(self, mouseButton)
         end
         self:SetAttribute("type2", RightClickType2())
     end
-    if mouseButton == "RightButton"
+    -- Shift+right-click is stack split (below), never item use
+    -- or a context action: the secure handler is neutralised
+    -- for it by the shift-type2 ATTRIBUTE_NOOP attributes set
+    -- at button creation, so let it through here even when
+    -- type2="item" would normally make PreClick stand aside.
+    if mouseButton == "RightButton" and not IsShiftKeyDown()
         and (not RightClickContextActive()
             or self:GetAttribute("type2") ~= nil) then
         return
@@ -1227,8 +1232,8 @@ local function ButtonPreClick(self, mouseButton)
     if bag == nil then bag, slot = self.bag, self.slot end
     if not bag then return end
 
-    -- Stack split, like the default bags: Shift+left-click on a
-    -- stack opens the split dialog (Alt+click kept as an
+    -- Stack split: Shift+right-click on a stack opens the
+    -- split dialog (Alt+click kept as an
     -- alternative). OpenStackSplitFrame(maxStack, parent, anchor,
     -- anchorTo) is the 3.3.5 FrameXML dialog; on confirm it calls
     -- parent.SplitStack(splitCount), which our custom buttons must
@@ -1262,6 +1267,15 @@ local function ButtonPreClick(self, mouseButton)
     end
 
     if IsShiftKeyDown() and self.link then
+        if mouseButton == "RightButton" then
+            -- Shift+right-click divides the stack. A single
+            -- item does nothing (never use/sell/attach it).
+            OpenSplit()
+            return
+        end
+        -- Shift+left-click copies the item: link into chat
+        -- while the chat edit box is open, or the item name
+        -- into the auction search box on the Browse tab.
         local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
         if editBox then
             ChatEdit_InsertLink(self.link)
@@ -1285,13 +1299,16 @@ local function ButtonPreClick(self, mouseButton)
                 return
             end
         end
-        if mouseButton == "LeftButton" then
-            -- No chat focus: split the stack; a single item does
-            -- nothing (never pick the whole stack up on Shift).
-            OpenSplit()
-            return
-        end
-        -- Shift+right-click keeps the existing behavior below.
+        -- No chat focus and no auction Browse tab: do
+        -- nothing (never pick the stack up on Shift, and
+        -- splitting is Shift+right-click now).
+        return
+    end
+
+    if IsShiftKeyDown() and mouseButton == "RightButton" then
+        -- Empty slot (no link): Shift+right-click still must
+        -- not fall through to a context action.
+        return
     end
 
     if IsControlKeyDown() and self.link then
@@ -1425,6 +1442,16 @@ local function CreateSlotButton(parent, store, index)
     button:SetHitRectInsets(hitInset, hitInset, hitInset, hitInset)
     button:SetAttribute("type1", nil)
     button:SetAttribute("type2", RightClickType2())
+    -- Shift+right-click splits the stack in PreClick, so the
+    -- secure handler must not also use the item: modified
+    -- attributes win over type2, and ATTRIBUTE_NOOP excludes
+    -- the action entirely (also in combat, where type2
+    -- cannot be cleared). Cover every Shift combination.
+    local noop = ATTRIBUTE_NOOP or ""
+    button:SetAttribute("shift-type2", noop)
+    button:SetAttribute("alt-shift-type2", noop)
+    button:SetAttribute("ctrl-shift-type2", noop)
+    button:SetAttribute("alt-ctrl-shift-type2", noop)
     -- do not override OnClick: it belongs to the secure template
     button:SetScript("PreClick", ButtonPreClick)
     button:SetScript("OnDragStart", function(self)
