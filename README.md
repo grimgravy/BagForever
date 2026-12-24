@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.11
+Version: 1.4.12
 
 ## Install
 
@@ -15,7 +15,9 @@ Version: 1.4.11
    and the `media` folder inside it (keep the folder structure
    when extracting the zip), so you end up with
    `Interface/AddOns/BagForever/BagForever.toc` and
-   `Interface/AddOns/BagForever/media/search.tga`.
+   `Interface/AddOns/BagForever/media/search.tga` (the media
+   folder holds `search.tga`, `sort.tga` and `sell.tga`, the
+   gold FontAwesome icons for search, Sort and Sell junk).
 2. Log in (or `/reload` if you are already in game) and make sure
    BagForever is enabled on the character select AddOns list.
 3. Press **B** or click a bag on the bag bar — BagForever opens
@@ -63,9 +65,9 @@ Version: 1.4.11
   window, thin dark-gold edge, circular backpack icon and
   centered gold title (coin icon on the Bank window).
 - Footer shows your gold and free/total slots.
-- **"Sell junk"** button: while a merchant window is open, sells all
+- **"Sell junk"** button (gold trash icon): while a merchant window is open, sells all
   grey (poor quality) items one at a time.
-- **"Sort"** button: merges partial stacks, then orders items by
+- **"Sort"** button (gold sort icon): merges partial stacks, then orders items by
   category (equipment, consumables, trade goods/profession, quest,
   miscellaneous, grey junk last), then quality (highest first) and
   name, with empty slots at the end. Items move one at a time;

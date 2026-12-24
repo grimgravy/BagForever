@@ -1896,6 +1896,21 @@ local function Toggle()
     end
 end
 
+-- Gold FontAwesome icon at the left of a footer button, text
+-- shifted right to clear it. Child texture only: no mouse of
+-- its own, so the button's closed-state mouse guard covers it.
+local function AddButtonIcon(button, texturePath)
+    local tex = button:CreateTexture(nil, "OVERLAY")
+    tex:SetSize(14, 14)
+    tex:SetPoint("LEFT", button, "LEFT", 6, 0)
+    tex:SetTexture(texturePath)
+    local label = button:GetFontString()
+    if label then
+        label:ClearAllPoints()
+        label:SetPoint("CENTER", button, "CENTER", 9, 0)
+    end
+end
+
 local function CreateSearchBox(parent, onChanged)
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     box:SetHeight(20)
@@ -2253,20 +2268,24 @@ local function CreateMainFrame()
     footerText:SetJustifyH("LEFT")
 
     junkButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    junkButton:SetWidth(86)
+    junkButton:SetWidth(98)
     junkButton:SetHeight(20)
     junkButton:SetPoint("BOTTOMRIGHT", -PADDING, 10)
     junkButton:SetText("Sell junk")
+    AddButtonIcon(junkButton,
+        "Interface\\AddOns\\BagForever\\media\\sell")
     RegisterMouseControl(frame, junkButton)
     junkButton:SetScript("OnClick", function()
         if bagsOpen then SellJunk() end
     end)
 
     sortButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    sortButton:SetWidth(52)
+    sortButton:SetWidth(64)
     sortButton:SetHeight(20)
     sortButton:SetPoint("RIGHT", junkButton, "LEFT", -4, 0)
     sortButton:SetText("Sort")
+    AddButtonIcon(sortButton,
+        "Interface\\AddOns\\BagForever\\media\\sort")
     RegisterMouseControl(frame, sortButton)
     sortButton:SetScript("OnClick", function()
         if bagsOpen then StartSort("bags") end
@@ -2458,10 +2477,12 @@ local function CreateBankFrame()
 
     bankSortButton = CreateFrame("Button", nil, bankFrame,
         "UIPanelButtonTemplate")
-    bankSortButton:SetWidth(52)
+    bankSortButton:SetWidth(64)
     bankSortButton:SetHeight(20)
     bankSortButton:SetPoint("RIGHT", buySlotButton, "LEFT", -4, 0)
     bankSortButton:SetText("Sort")
+    AddButtonIcon(bankSortButton,
+        "Interface\\AddOns\\BagForever\\media\\sort")
     RegisterMouseControl(bankFrame, bankSortButton)
     bankSortButton:SetScript("OnClick", function()
         if WindowIsOpen(bankFrame) then StartSort("bank") end
