@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.15
+Version: 1.4.16
 
 ## Install
 
@@ -199,4 +199,5 @@ Version: 1.4.15
   manually for updates.
 
 Alt+click an equippable item in the bags to equip/swap it;
-hold Alt while hovering to compare with the equipped item(s).
+hold Alt while hovering to compare with the equipped item(s),
+including the stat change if you equip it (green gains, red losses).

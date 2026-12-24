@@ -214,6 +214,66 @@ local EQUIP_SLOTS = {
     INVTYPE_RANGEDRIGHT = {18}, INVTYPE_THROWN = {18},
     INVTYPE_RELIC = {18}, INVTYPE_TABARD = {19},
 }
+
+-- Stat difference between a candidate item and the equipped one,
+-- shown under the comparison tooltip while holding Alt.
+local STAT_NAMES = {
+    ITEM_MOD_STRENGTH_SHORT = "Strength",
+    ITEM_MOD_AGILITY_SHORT = "Agility",
+    ITEM_MOD_STAMINA_SHORT = "Stamina",
+    ITEM_MOD_INTELLECT_SHORT = "Intellect",
+    ITEM_MOD_SPIRIT_SHORT = "Spirit",
+    ITEM_MOD_ARMOR = "Armor",
+    ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "Defense Rating",
+    ITEM_MOD_DODGE_RATING_SHORT = "Dodge Rating",
+    ITEM_MOD_PARRY_RATING_SHORT = "Parry Rating",
+    ITEM_MOD_BLOCK_RATING_SHORT = "Block Rating",
+    ITEM_MOD_BLOCK_VALUE_SHORT = "Block Value",
+    ITEM_MOD_HIT_RATING_SHORT = "Hit Rating",
+    ITEM_MOD_CRIT_RATING_SHORT = "Crit Rating",
+    ITEM_MOD_HASTE_RATING_SHORT = "Haste Rating",
+    ITEM_MOD_EXPERTISE_RATING_SHORT = "Expertise Rating",
+    ITEM_MOD_ATTACK_POWER_SHORT = "Attack Power",
+    ITEM_MOD_SPELL_POWER_SHORT = "Spell Power",
+    ITEM_MOD_MANA_REGENERATION_SHORT = "Mana Regen",
+    ITEM_MOD_HEALTH_REGENERATION_SHORT = "Health Regen",
+    ITEM_MOD_RESILIENCE_RATING_SHORT = "Resilience",
+    ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT = "Armor Penetration",
+    ITEM_MOD_SPELL_PENETRATION_SHORT = "Spell Penetration",
+}
+local function AddStatDiffLines(tip, newLink, equippedLink)
+    if type(GetItemStats) ~= "function" then return end
+    local okNew, newStats = pcall(GetItemStats, newLink)
+    local okOld, oldStats = pcall(GetItemStats, equippedLink)
+    if not okNew or type(newStats) ~= "table" then return end
+    if not okOld or type(oldStats) ~= "table" then oldStats = {} end
+    local keys, seen = {}, {}
+    for key in pairs(newStats) do seen[key] = true; keys[#keys + 1] = key end
+    for key in pairs(oldStats) do
+        if not seen[key] then keys[#keys + 1] = key end
+    end
+    table.sort(keys)
+    local lines = {}
+    for _, key in ipairs(keys) do
+        local diff = (newStats[key] or 0) - (oldStats[key] or 0)
+        if diff ~= 0 then
+            local name = STAT_NAMES[key] or _G[key] or key
+            lines[#lines + 1] = { diff = diff, name = name }
+        end
+    end
+    if #lines == 0 then return end
+    tip:AddLine(" ")
+    tip:AddLine("Stat change if equipped:", 1, 0.82, 0.25)
+    for _, line in ipairs(lines) do
+        local sign = line.diff > 0 and "+" or ""
+        if line.diff > 0 then
+            tip:AddLine(sign .. line.diff .. " " .. line.name, 0.2, 1, 0.2)
+        else
+            tip:AddLine(sign .. line.diff .. " " .. line.name, 1, 0.25, 0.25)
+        end
+    end
+end
+
 local function HideCompareTooltips()
     if ShoppingTooltip1 then ShoppingTooltip1:Hide() end
     if ShoppingTooltip2 then ShoppingTooltip2:Hide() end
@@ -239,6 +299,8 @@ local function ShowCompareTooltips(button)
                 end
                 tip:SetInventoryItem("player", invSlot)
                 tip:AddLine("Currently Equipped", 0.5, 0.5, 0.5)
+                AddStatDiffLines(tip, button.link,
+                    GetInventoryItemLink("player", invSlot))
                 tip:Show()
             end
         end
