@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.0
+Version: 1.4.1
 
 ## Install
 
@@ -55,13 +55,14 @@ Version: 1.4.0
   name, with empty slots at the end. Items move one at a time;
   closing the window stops the sort.
 - Draggable windows; positions and scale are remembered per account
-  (`BagForeverDB` SavedVariables). By default the Bags window
-  really hides when closed — no invisible click area over the
-  game world or other addons — and Esc closes it; opening it
-  during combat waits until combat ends. An optional
-  combat-open mode (`/bagforever combatopen`) opens instantly
-  in combat instead, at the cost of an invisible right-click
-  blocker over the grid while closed (see Notes).
+  (`BagForeverDB` SavedVariables). By default combat-open mode
+  is on: the Bags window opens instantly even during combat,
+  at the cost of an invisible right-click blocker over the
+  grid while closed, and Esc does not close Bags in this mode.
+  `/bagforever combatopen` toggles to the clean mode instead —
+  the window really hides when closed, with no invisible click
+  area, and Esc closes it, but opening during combat waits
+  until combat ends (see Notes).
 - Bags open automatically when you talk to a merchant.
 
 ## Bank
@@ -92,7 +93,7 @@ Version: 1.4.0
 - `/bagforever default` — toggle back to the default Blizzard bags
   and bank window (run again to return to BagForever)
 - `/bagforever combatopen` — toggle combat-open mode (default
-  off; see Notes for the tradeoff)
+  on; see Notes for the tradeoff)
 - `/bagforever scale 1.2` — set window scale (0.5 to 2, both windows)
 - `/bagforever scan` — list grey items and quality counts in chat
   (diagnostic for Sell junk)
@@ -116,7 +117,7 @@ Version: 1.4.0
   the context window restores secure right-click use. Secure
   frames cannot be shown, hidden or reconfigured in combat,
   which forces a choice, made with `/bagforever combatopen`:
-  - **Default (combat-open off):** the Bags window really
+  - **Clean mode (combat-open off):** the Bags window really
     shows/hides like the default bags. While closed there is
     no invisible window or click blocker on screen, so
     selecting mobs/players, healing frames and other addons
@@ -129,7 +130,7 @@ Version: 1.4.0
     click landing exactly on an invisible slot could use that
     item (insecure interactions like pickup/split/link are
     guarded and do nothing while closed).
-  - **Combat-open on:** the Bags window is always shown
+  - **Default (combat-open on):** the Bags window is always shown
     internally and opening/closing only changes its
     transparency, so B, the bag bar and the close button work
     instantly in combat and right-click item use works there.

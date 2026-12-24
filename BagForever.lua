@@ -87,8 +87,8 @@ local bagsOpen = false
 local bagsFrameHidden = false
 local bagsNeedsReshow = false
 -- Effective combat-open mode. The SavedVariables flag
--- (db.combatOpen, default off) is only applied to this out of
--- combat, so toggling the slash command during combat cannot
+-- (db.combatOpen, default on since 1.4.1) is only applied
+-- to this out of combat, so toggling the slash command during combat cannot
 -- switch the window machinery mid-fight; it applies when
 -- combat ends. See ApplyCombatOpenMode.
 local combatOpenEffective = false
@@ -2662,6 +2662,15 @@ loader:SetScript("OnEvent", function(_, event, ...)
     end
     if addonName ~= ADDON_NAME then return end
     GetDB().grouped = nil  -- stale 1.2.0 grouping setting
+    -- 1.4.1: combat-open (invisible-window) mode is the
+    -- default. Migrate once so existing installs (which have
+    -- combatOpen=false saved from the 1.4.0 clean default)
+    -- switch too; after the flag is set, the user's own
+    -- /bagforever combatopen toggle is respected.
+    if not GetDB().combatOpenDefaultMigrated then
+        GetDB().combatOpen = true
+        GetDB().combatOpenDefaultMigrated = true
+    end
     CreateMainFrame()
     CreateBankFrame()
     InstallHooks()
