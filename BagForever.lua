@@ -192,7 +192,11 @@ end
 -- version to guild and party/raid (throttled) and warn once per
 -- session if someone there runs a newer BagForever.
 local COMM_PREFIX = "BagForever"
-RegisterAddonMessagePrefix(COMM_PREFIX)
+-- RegisterAddonMessagePrefix was added in 4.1; on 3.3.5 prefixes
+-- work without registration, so only call it when it exists.
+if RegisterAddonMessagePrefix then
+    RegisterAddonMessagePrefix(COMM_PREFIX)
+end
 local lastBroadcast = -300
 local updateNotified = false
 
