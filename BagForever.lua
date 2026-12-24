@@ -2,9 +2,13 @@
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
--- style. Items are shown in a flat grid in bag order. The Bags
--- window opens and closes during combat (always-shown frame,
--- alpha toggled; see SyncBagsWindow).
+-- style. Items are shown in a flat grid in bag order. By
+-- default the Bags window really shows/hides (no invisible
+-- click area while closed; opening in combat waits for combat
+-- to end). An optional combat-open mode (/bagforever
+-- combatopen) keeps it always shown with alpha toggled so it
+-- opens instantly in combat, at the cost of an invisible
+-- right-click blocker over the grid while closed.
 
 local ADDON_NAME = "BagForever"
 local VERSION = GetAddOnMetadata(ADDON_NAME, "Version") or "?"
@@ -61,23 +65,41 @@ local pendingBankRefresh = false
 -- Visual-hide state for closing a window during combat. The real
 -- Hide() of a secure-parent window is protected in combat, and so
 -- is EnableMouse on it, but SetAlpha is not, so the window can
--- disappear (the overlay below absorbs clicks) and
--- stop taking clicks immediately and be really hidden when combat
--- ends. pendingShow tracks a Show queued for combat end so a
--- second toggle can cancel it instead of queueing another Show.
+-- disappear immediately and be really hidden when combat ends.
+-- No click overlay is used for this in default mode (it blocked
+-- selecting mobs/players and clicking other addons); the overlay
+-- exists only in combat-open mode. pendingShow tracks a Show
+-- queued for combat end so a second toggle can cancel it instead
+-- of queueing another Show.
 local visuallyHidden = {}
 local pendingHide = {}
 local pendingShow = {}
--- Bags window open state, separate from frame:IsShown(): since
--- 1.3.0 the Bags frame is always shown (alpha 0 + click overlay
--- when closed) so it can open during combat, where Show() of a
--- secure-parent window is protected. bagsFrameHidden is true only
--- when the frame is really hidden (default-bags mode); an external
--- hide (e.g. another addon) sets bagsNeedsReshow so the loader can
--- restore the always-shown state out of combat.
+-- Bags window desired open state, separate from
+-- frame:IsShown(): in default mode an open requested in combat
+-- is queued (bagsOpen true, frame still hidden), and in
+-- combat-open mode the frame is always shown (alpha 0 + click
+-- overlay when closed) so it can open during combat, where
+-- Show() of a secure-parent window is protected.
+-- bagsFrameHidden is true only in default-bags mode; an
+-- external hide in combat-open mode sets bagsNeedsReshow so
+-- the loader can restore the always-shown state out of combat.
 local bagsOpen = false
 local bagsFrameHidden = false
 local bagsNeedsReshow = false
+-- Effective combat-open mode. The SavedVariables flag
+-- (db.combatOpen, default off) is only applied to this out of
+-- combat, so toggling the slash command during combat cannot
+-- switch the window machinery mid-fight; it applies when
+-- combat ends. See ApplyCombatOpenMode.
+local combatOpenEffective = false
+-- Set right before we Hide() the Bags frame ourselves, so its
+-- OnHide can tell an intentional hide from Esc / an external
+-- hide.
+local bagsIntentionalHide = false
+local GetDB
+local function CombatOpenEnabled()
+    return combatOpenEffective
+end
 -- Right-click context: while a merchant, bank, mail, trade,
 -- auction house or guild bank window is open, right-click must
 -- do the context action (sell, deposit/withdraw, attach) via
@@ -102,16 +124,23 @@ local hoveredButton
 local cursorSetByUs = false
 
 -- Is the window a slot button belongs to actually open (not
--- alpha-0 closed / visually hidden)? Slot buttons stay shown and
--- mouse-enabled while closed so the window can open in combat,
--- so every insecure slot interaction must check this: a left
--- click that reaches an invisible slot (the closed-state overlay
--- only swallows right clicks, see CreateCombatOverlay) must not
+-- alpha-0 closed / visually hidden / queued)? In combat-open
+-- mode slot buttons stay shown and mouse-enabled while closed,
+-- and in default mode a visual hide in combat leaves them
+-- technically shown, so every insecure slot interaction must
+-- check this: a click that reaches an invisible slot must not
 -- pick up, split, link or dress up the item, and hover must not
--- show a tooltip or context cursor for it.
+-- show a tooltip or context cursor for it. (Secure right-click
+-- use cannot be guarded this way; that is what the combat-open
+-- overlay is for, and the brief default-mode visual-hide risk.)
 local function WindowIsOpen(window)
     if not window then return true end
-    if frame and window == frame then return bagsOpen end
+    if frame and window == frame then
+        -- bagsOpen is the desired state; a queued open in combat
+        -- (default mode) or a visual hide is not really open yet.
+        return bagsOpen and frame:IsShown()
+            and not visuallyHidden[frame]
+    end
     if bankFrame and window == bankFrame then
         return bankFrame:IsShown()
             and not visuallyHidden[bankFrame]
@@ -248,7 +277,8 @@ end
 -- Needed because embedded texture escapes in text -- the coin
 -- icons from GetCoinTextureString in the Bags footer and the
 -- bank "Buy slot" button -- ignore the parent frame's alpha in
--- 3.3.5, so with the always-shown Bags frame at alpha 0 the
+-- 3.3.5, so with a Bags frame at alpha 0 (combat-open closed,
+-- or a default-mode visual hide in combat) the
 -- gold/silver/copper coins stayed visible floating on screen
 -- (over other panels, e.g. Addon Control). Plain text inherits
 -- frame alpha, but hiding all text regions is the safe sweep.
@@ -280,10 +310,9 @@ local function SetTextRegionsHidden(window, hidden)
 end
 
 -- Restore a visually hidden window to normal alpha and remove
--- its click-blocking overlay. Safe in combat: SetAlpha is not
--- protected (EnableMouse on the window would be, so it is never
--- toggled), and the overlay is an insecure UIParent frame (never
--- anchored to the protected window, which would make it
+-- any click-blocking overlay. Safe in combat: SetAlpha is not
+-- protected, and the overlay is an insecure UIParent frame
+-- (never anchored to the protected window, which would make it
 -- protected too).
 -- Match a window's mouse state to its open state, so a closed
 -- (alpha-0) window does not eat clicks meant for players/the
@@ -295,8 +324,9 @@ end
 -- mouse is protected in combat and deferred; the deferred run
 -- recomputes the open state, so queued toggles cannot leave a
 -- stale state. Consequence: closing in combat keeps the frame
--- itself mouse-enabled until combat ends (the right-click-only
--- overlay still guards the grid), and opening in combat leaves
+-- itself mouse-enabled until combat ends (in default mode
+-- there is deliberately no overlay guarding the grid then),
+-- and opening in combat leaves
 -- frame/scroll mouse off until combat ends -- slot and control
 -- children stay clickable either way, and frame dragging /
 -- grid scrolling are already blocked in combat.
@@ -444,29 +474,67 @@ local function ShowOverlay(window)
     end
 end
 
--- Apply bagsOpen to the always-shown Bags frame: alpha 1 and no
--- overlay when open, alpha 0 plus click overlay when closed.
--- SetAlpha is not protected, so this works in combat. If the
--- frame is really hidden (default mode / external hide), the
+-- Apply bagsOpen to the Bags frame.
+-- Combat-open mode: always-shown frame, alpha 1 and no overlay
+-- when open, alpha 0 plus click overlay when closed (SetAlpha
+-- is not protected, so this works in combat). If the frame is
+-- really hidden (default-bags mode / external hide), the
 -- overlay stays off so it does not block clicks for nothing.
+-- Default mode: no alpha trick and no overlay at all. Open
+-- means really shown at alpha 1; closed means really hidden
+-- (HideWindow does that), except for the brief visual hide
+-- when closing during combat, where alpha 0 + hidden text
+-- regions stand in until the real Hide on combat end -- with
+-- NO overlay, so nothing invisible blocks clicks on players,
+-- mobs, healing frames or other addons. The only risk in that
+-- brief window is a right click landing exactly on an
+-- invisible secure slot and using the item; insecure slot
+-- interactions are guarded by WindowIsOpen.
 local function SyncBagsWindow()
     if not frame then return end
-    if bagsOpen then
-        frame:SetAlpha(1)
-        SetTextRegionsHidden(frame, false)
-        SetWindowMouseState(frame)
+    if GetDB().useDefault then
         if frame.combatOverlay then frame.combatOverlay:Hide() end
-    else
-        frame:SetAlpha(0)
-        SetWindowMouseState(frame)
-        -- Coin texture escapes in the footer ignore frame alpha;
-        -- hide text regions explicitly so nothing leaks.
-        SetTextRegionsHidden(frame, true)
-        if frame:IsShown() then
-            ShowOverlay(frame)
-        elseif frame.combatOverlay then
-            frame.combatOverlay:Hide()
+        return
+    end
+    if CombatOpenEnabled() then
+        if bagsOpen then
+            frame:SetAlpha(1)
+            SetTextRegionsHidden(frame, false)
+            SetWindowMouseState(frame)
+            if frame.combatOverlay then frame.combatOverlay:Hide() end
+        else
+            frame:SetAlpha(0)
+            SetWindowMouseState(frame)
+            -- Coin texture escapes in the footer ignore frame
+            -- alpha; hide text regions explicitly so nothing
+            -- leaks.
+            SetTextRegionsHidden(frame, true)
+            if frame:IsShown() then
+                ShowOverlay(frame)
+            elseif frame.combatOverlay then
+                frame.combatOverlay:Hide()
+            end
         end
+        return
+    end
+    -- Default mode.
+    if frame.combatOverlay then frame.combatOverlay:Hide() end
+    if bagsOpen then
+        if frame:IsShown() and not visuallyHidden[frame] then
+            frame:SetAlpha(1)
+            SetTextRegionsHidden(frame, false)
+            SetWindowMouseState(frame)
+        end
+        -- else: open is queued for combat end (pendingShow) or
+        -- the frame is visually hidden; ShowWindow handles it.
+    else
+        SetWindowMouseState(frame)
+        if visuallyHidden[frame] then
+            frame:SetAlpha(0)
+            SetTextRegionsHidden(frame, true)
+        end
+        -- Really hidden (or about to be, by HideWindow): nothing
+        -- invisible is left on screen or eating clicks.
     end
 end
 
@@ -480,8 +548,18 @@ local function VisualHide(window)
     -- NOTE: no EnableMouse(false) here - on a window containing
     -- secure buttons that call is protected in combat and was
     -- the "Interface action failed because of an AddOn" error.
-    -- The overlay absorbs clicks instead.
-    ShowOverlay(window)
+    -- The click overlay absorbs right clicks instead, but ONLY
+    -- in combat-open mode: in default mode there is no overlay
+    -- at all (it blocked selecting mobs/players and clicking
+    -- other addons' frames), so for the brief visual hide a
+    -- right click exactly on an invisible secure slot could
+    -- use the item until the real Hide on combat end.
+    if window == frame and CombatOpenEnabled()
+        and not GetDB().useDefault then
+        ShowOverlay(window)
+    elseif window.combatOverlay then
+        window.combatOverlay:Hide()
+    end
     if window == frame and searchBox then
         searchBox:ClearFocus()
     elseif window == bankFrame and bankSearchBox then
@@ -492,22 +570,63 @@ end
 
 local function ShowWindow(window)
     if window == frame then
-        -- Bags: always-shown frame, opening is just alpha, so it
-        -- works in combat and shows the last laid-out grid (safe
-        -- visuals refresh in combat; structure on combat end).
         bagsOpen = true
         bagsFrameHidden = false
-        if not frame:IsShown() then
-            -- Really hidden (default mode toggled in combat, or
-            -- an external hide): Show() is protected in combat,
-            -- so the loader restores it when combat ends.
-            bagsNeedsReshow = true
-            if not InCombatLockdown() then
-                bagsNeedsReshow = false
-                frame:Show()
+        if CombatOpenEnabled() and not GetDB().useDefault then
+            -- Always-shown frame, opening is just alpha, so it
+            -- works in combat and shows the last laid-out grid
+            -- (safe visuals refresh in combat; structure on
+            -- combat end).
+            pendingShow[frame] = nil
+            if not frame:IsShown() then
+                -- Really hidden (default mode toggled in combat,
+                -- or an external hide): Show() is protected in
+                -- combat, so the loader restores it when combat
+                -- ends.
+                bagsNeedsReshow = true
+                if not InCombatLockdown() then
+                    bagsNeedsReshow = false
+                    frame:Show()
+                end
             end
+            if visuallyHidden[frame] then RestoreVisual(frame) end
+            SyncBagsWindow()
+            return
         end
-        SyncBagsWindow()
+        -- Default mode: real Show/Hide, no overlay.
+        bagsNeedsReshow = false
+        if visuallyHidden[frame] then
+            -- Closed visually during this combat and reopened:
+            -- still technically shown, so no protected call.
+            RestoreVisual(frame)
+            SyncBagsWindow()
+            return
+        end
+        if frame:IsShown() then
+            SyncBagsWindow()
+            return
+        end
+        if InCombatLockdown() then
+            -- A hidden secure-parent window cannot be shown in
+            -- combat; queue it for combat end, cancellable by
+            -- toggling closed again (HideWindow clears this).
+            if not pendingShow[frame] then
+                pendingShow[frame] = true
+                deferredActions[#deferredActions + 1] = function()
+                    if pendingShow[frame] and bagsOpen
+                        and not CombatOpenEnabled()
+                        and not GetDB().useDefault then
+                        pendingShow[frame] = nil
+                        frame:Show()  -- OnShow refreshes
+                        SyncBagsWindow()
+                    end
+                end
+            end
+        else
+            pendingShow[frame] = nil
+            frame:Show()  -- OnShow refreshes
+            SyncBagsWindow()
+        end
         return
     end
     if visuallyHidden[window] then
@@ -541,7 +660,35 @@ local function HideWindow(window)
         bagsOpen = false
         if searchBox then searchBox:ClearFocus() end
         GameTooltip:Hide()
-        SyncBagsWindow()
+        if CombatOpenEnabled() and not GetDB().useDefault then
+            SyncBagsWindow()
+            return
+        end
+        -- Default mode: really hide, no overlay left behind.
+        if pendingShow[frame] then
+            -- Cancel an open queued for combat end.
+            pendingShow[frame] = nil
+            SyncBagsWindow()
+            return
+        end
+        if not frame:IsShown() then
+            if visuallyHidden[frame] then RestoreVisual(frame) end
+            SyncBagsWindow()
+            return
+        end
+        if InCombatLockdown() then
+            -- Real Hide() is protected in combat: visual alpha
+            -- hide (no overlay) until combat ends, when the
+            -- loader really hides it.
+            if not visuallyHidden[frame] then
+                VisualHide(frame)
+            end
+        else
+            if visuallyHidden[frame] then RestoreVisual(frame) end
+            bagsIntentionalHide = true
+            frame:Hide()
+            SyncBagsWindow()
+        end
         return
     end
     if pendingShow[window] then
@@ -600,6 +747,67 @@ local function CreateCombatOverlay(window)
     end)
     overlay:Hide()
     window.combatOverlay = overlay
+end
+
+-- Esc closes Bags only in default mode (real Show/Hide): an
+-- always-shown combat-open frame in UISpecialFrames would
+-- swallow every Esc press even while closed, breaking the
+-- game menu / target clear.
+local function SetBagsEscEnabled(enabled)
+    for i = #UISpecialFrames, 1, -1 do
+        if UISpecialFrames[i] == "BagForeverFrame" then
+            table.remove(UISpecialFrames, i)
+        end
+    end
+    if enabled then
+        table.insert(UISpecialFrames, "BagForeverFrame")
+    end
+end
+
+-- Apply db.combatOpen to the effective mode and sync the Bags
+-- window to it. Only ever runs out of combat (the slash
+-- command defers it under lockdown), so Show/Hide/SetAlpha and
+-- UISpecialFrames changes here are all safe. It reads the
+-- SavedVariables flag at run time, so toggling twice during
+-- one combat applies the final choice.
+local function ApplyCombatOpenMode()
+    combatOpenEffective = GetDB().combatOpen and true or false
+    if not frame then return end
+    SetBagsEscEnabled(not combatOpenEffective
+        and not GetDB().useDefault)
+    pendingShow[frame] = nil
+    bagsNeedsReshow = false
+    if frame.combatOverlay then frame.combatOverlay:Hide() end
+    if GetDB().useDefault then
+        -- Default-bags mode owns the frame state (really
+        -- hidden); just keep Esc/overlay off.
+        return
+    end
+    bagsFrameHidden = false
+    if combatOpenEffective then
+        -- Always-shown: restore alpha/text first if it was
+        -- visually hidden, show if really hidden (OnShow
+        -- refreshes the grid), then sync open/closed alpha.
+        if visuallyHidden[frame] then RestoreVisual(frame) end
+        if not frame:IsShown() then frame:Show() end
+        SyncBagsWindow()
+    else
+        -- Default: really shown when open, really hidden when
+        -- closed, no overlay either way.
+        if visuallyHidden[frame] then RestoreVisual(frame) end
+        if bagsOpen then
+            if not frame:IsShown() then frame:Show() end
+            SyncBagsWindow()
+        else
+            frame:SetAlpha(1)
+            SetTextRegionsHidden(frame, false)
+            if frame:IsShown() then
+                bagsIntentionalHide = true
+                frame:Hide()
+            end
+            SyncBagsWindow()
+        end
+    end
 end
 
 local QUALITY_COLORS = ITEM_QUALITY_COLORS
@@ -669,7 +877,7 @@ local function OnAddonMessage(prefix, message, sender)
     end
 end
 
-local function GetDB()
+GetDB = function()
     if not BagForeverDB then
         BagForeverDB = {}
     end
@@ -1136,9 +1344,9 @@ local function Refresh()
         return
     end
     if not frame then return end
-    -- Lay out even while closed (alpha 0) out of combat, so the
-    -- grid and secure attributes are current if the window is
-    -- opened during combat, when layout is protected.
+    -- Lay out even while closed out of combat (hidden frame in
+    -- default mode, alpha 0 in combat-open mode), so the grid
+    -- and secure attributes are current when it opens.
 
     local slots, total, free = CollectSlots({ 0, 1, 2, 3, 4 })
     local cols
@@ -1682,8 +1890,9 @@ end
 local function Toggle()
     if bagsOpen then
         HideWindow(frame)
-        -- No OnHide fires for the always-shown frame, so stop a
-        -- running bags sort here (closing used to do it).
+        -- In combat-open mode no OnHide fires for the
+        -- always-shown frame, so stop a running bags sort here
+        -- (closing used to do it; harmless duplicate otherwise).
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
         end
@@ -1879,6 +2088,7 @@ local function CreateScrollArea(window, onDragStop)
 end
 
 local function CreateMainFrame()
+    combatOpenEffective = GetDB().combatOpen and true or false
     frame = CreateFrame("Frame", "BagForeverFrame", UIParent)
     frame:SetWidth(420)
     frame:SetHeight(400)
@@ -1910,21 +2120,30 @@ local function CreateMainFrame()
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
         end
-        if bagsFrameHidden then return end
-        -- External hide of the always-shown frame: treat as
-        -- closed and let the loader restore it (alpha 0) out of
-        -- combat, since Show() is protected under lockdown.
-        bagsOpen = false
-        bagsNeedsReshow = true
         if frame.combatOverlay then frame.combatOverlay:Hide() end
+        if bagsIntentionalHide then
+            bagsIntentionalHide = false
+            return
+        end
+        if bagsFrameHidden then return end
+        -- Esc (default mode, via UISpecialFrames) or an external
+        -- hide: treat as closed. Reset any visual-hide state so
+        -- the next open is normal, and in combat-open mode let
+        -- the loader restore the always-shown frame (alpha 0)
+        -- out of combat, since Show() is protected under
+        -- lockdown. In default mode it simply stays hidden.
+        bagsOpen = false
+        pendingShow[frame] = nil
+        if searchBox then searchBox:ClearFocus() end
+        if visuallyHidden[frame] then RestoreVisual(frame) end
+        if CombatOpenEnabled() and not GetDB().useDefault then
+            bagsNeedsReshow = true
+        end
     end)
     CreateCombatOverlay(frame)
-    -- Deliberately NOT in UISpecialFrames: the frame is always
-    -- shown (alpha 0 when closed), so Esc would consume every
-    -- press closing an already-closed window and never reach
-    -- the game menu / target clear. Esc therefore does not
-    -- close Bags; B, the bag bar and the close button do, in
-    -- and out of combat. (Bank keeps UISpecialFrames/Esc.)
+    -- Esc closes Bags in default mode only; see
+    -- SetBagsEscEnabled. ApplyCombatOpenMode maintains the
+    -- UISpecialFrames entry from here on.
 
     local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", PADDING + 4, -14)
@@ -1986,17 +2205,19 @@ local function CreateMainFrame()
     end)
 
     RestorePosition()
-    -- Always-shown from the start, closed: alpha 0 + overlay.
-    -- In default-bags mode stay really hidden instead, so the
-    -- overlay does not block clicks while BagForever is off.
+    -- Start closed. Default mode: really hidden, no overlay,
+    -- nothing invisible on screen (first open lays out via
+    -- OnShow). Combat-open mode: always-shown alpha 0 +
+    -- overlay, grid pre-laid-out for opening in combat.
+    -- Default-bags mode: really hidden while BagForever is off.
     bagsOpen = false
     if GetDB().useDefault then
         bagsFrameHidden = true
+        SetBagsEscEnabled(false)
+        bagsIntentionalHide = true
         frame:Hide()
     else
-        frame:Show()
-        SyncBagsWindow()
-        Refresh()
+        ApplyCombatOpenMode()
     end
 end
 
@@ -2111,7 +2332,8 @@ local function CreateBankFrame()
         end
     end)
     bankFrame:Hide()
-    CreateCombatOverlay(bankFrame)
+    -- No overlay for Bank: it really hides, and a visual hide
+    -- in combat uses no invisible click blocker either.
     table.insert(UISpecialFrames, "BagForeverBankFrame")
 
     local title = bankFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -2292,10 +2514,12 @@ local function InstallHooks()
 end
 
 local loader = CreateFrame("Frame")
--- Restore the always-shown Bags frame after an external hide,
--- once out of combat (Show() is protected under lockdown).
+-- Combat-open mode only: restore the always-shown Bags frame
+-- after an external hide, once out of combat (Show() is
+-- protected under lockdown). Default mode never reshows.
 loader:SetScript("OnUpdate", function()
     if bagsNeedsReshow and frame and not bagsFrameHidden
+        and CombatOpenEnabled() and not GetDB().useDefault
         and not InCombatLockdown() and not frame:IsShown() then
         bagsNeedsReshow = false
         frame:Show()
@@ -2420,6 +2644,9 @@ loader:SetScript("OnEvent", function(_, event, ...)
         for _, window in ipairs({ frame, bankFrame }) do
             if window and pendingHide[window] then
                 RestoreVisual(window)
+                if window == frame then
+                    bagsIntentionalHide = true
+                end
                 window:Hide()
             end
         end
@@ -2463,18 +2690,25 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         db.useDefault = not db.useDefault
         if db.useDefault then
             Print("Default game bags enabled. /bagforever default to switch back.")
+            SetBagsEscEnabled(false)
             HideWindow(frame)
-            -- Really hide the always-shown frame in default mode
-            -- so its closed-state overlay does not block clicks;
-            -- Hide() is protected in combat, so defer it there
-            -- (alpha 0 + overlay until combat ends).
+            -- Really hide the frame in default-bags mode so
+            -- nothing invisible blocks clicks; Hide() is
+            -- protected in combat, so defer it there (alpha 0,
+            -- plus the overlay only in combat-open mode, until
+            -- combat ends).
             DeferOrRun(function()
                 if GetDB().useDefault then
                     bagsFrameHidden = true
                     bagsNeedsReshow = false
+                    pendingShow[frame] = nil
                     if frame.combatOverlay then
                         frame.combatOverlay:Hide()
                     end
+                    if visuallyHidden[frame] then
+                        RestoreVisual(frame)
+                    end
+                    bagsIntentionalHide = true
                     frame:Hide()
                 end
             end)
@@ -2487,15 +2721,16 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         else
             Print("BagForever enabled on the B key and bag bar.")
             bagsFrameHidden = false
+            -- Sync to the current mode: combat-open restores the
+            -- always-shown closed state, default stays really
+            -- hidden until opened. Deferred in combat.
+            DeferOrRun(ApplyCombatOpenMode)
             if bankOpen then
                 if SuppressDefaultBank then SuppressDefaultBank() end
                 ShowWindow(frame)
                 ShowWindow(bankFrame)
                 Refresh()
                 RefreshBank()
-            elseif not frame:IsShown() then
-                -- restore always-shown closed state
-                bagsNeedsReshow = true
             end
         end
     elseif msg == "scale" or msg:match("^scale%s") then
@@ -2538,6 +2773,12 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         end
         local sample = buttons[1]
         Print("debug v" .. VERSION
+            .. " combatOpen=" .. tostring(CombatOpenEnabled())
+            .. " bagsOpen=" .. tostring(bagsOpen)
+            .. " shown=" .. tostring(frame and frame:IsShown())
+            .. " overlay=" .. tostring(frame
+                and frame.combatOverlay
+                and frame.combatOverlay:IsShown())
             .. " context=" .. (#contexts > 0
                 and table.concat(contexts, ",") or "none")
             .. " merchantShown=" .. tostring(
@@ -2547,6 +2788,23 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             .. " type=" .. tostring(
                 sample and sample:GetAttribute("type"))
             .. " buttons=" .. #buttons)
+    elseif msg == "combatopen" then
+        local db = GetDB()
+        db.combatOpen = not db.combatOpen
+        if db.combatOpen then
+            Print("Combat-open ON: bags open instantly in combat, "
+                .. "but an invisible right-click blocker covers "
+                .. "the grid while closed and Esc does not close "
+                .. "Bags. /bagforever combatopen to turn off.")
+        else
+            Print("Combat-open OFF: bags really hide when closed "
+                .. "(no invisible click area, Esc closes Bags); "
+                .. "opening in combat waits until combat ends.")
+        end
+        if InCombatLockdown() then
+            Print("Applies when combat ends.")
+        end
+        DeferOrRun(ApplyCombatOpenMode)
     elseif msg == "version" then
         Print("version " .. VERSION .. " - " .. REPO_URL)
     elseif msg == "sort" then
@@ -2556,7 +2814,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
     elseif msg == "help" then
         Print("/bagforever - toggle | sort - sort bags | "
             .. "sortbank - sort bank | reset - position | "
-            .. "default - default bags | scale 1.2 - size | "
+            .. "default - default bags | combatopen - open in "
+            .. "combat toggle | scale 1.2 - size | "
             .. "version - version and download link | debug - diagnostics")
     else
         Toggle()
