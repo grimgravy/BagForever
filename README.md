@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.1.1
+Version: 1.2.0
 
 ## Install
 
@@ -24,6 +24,14 @@ Version: 1.1.1
 - One grid with every bag slot: icon, stack count, quality-colored
   border, cooldown spiral, locked items dimmed, `!` marker on quest
   items, dark empty slots.
+- **Category grouping** (WoW Forever style, on by default): items
+  are shown in sections — Equipment, Consumables, Trade Goods,
+  Quest, Miscellaneous, Junk and Empty Slots — ordered by quality
+  and name inside each section. Grouping is display-only; it never
+  moves items in your bags. Untick **Group** in the title row (or
+  `/bagforever group`) for the flat grid; the choice is shared by
+  both windows and remembered. Tall windows are clamped to the
+  screen and the grid scrolls with the mouse wheel.
 - **Search box** at the top of each window: type part of an item
   name and non-matching items dim out. Esc clears the search.
 - **Quality and type filters** under the search box in both
@@ -71,6 +79,7 @@ Version: 1.1.1
 ## Slash commands
 
 - `/bagforever` or `/bforever` — open/close the bags window
+- `/bagforever group` — toggle category grouping on/off
 - `/bagforever sort` — sort bags; `/bagforever sortbank` — sort bank
 - `/bagforever reset` — reset window positions and scale
 - `/bagforever default` — toggle back to the default Blizzard bags
