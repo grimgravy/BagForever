@@ -1,9 +1,8 @@
 -- BagForever: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
--- both with a search box and quality/type filters. Items can be
--- grouped by category (Equipment, Consumables, ...) with section
--- headers, WoW Forever style; grouping is display-only.
+-- both with a search box and quality/type filters, WoW Forever
+-- style. Items are shown in a flat grid in bag order.
 
 local ADDON_NAME = "BagForever"
 
@@ -12,8 +11,6 @@ local SLOT_GAP = 4
 local PADDING = 12
 local HEADER_HEIGHT = 108  -- title + search box + filter rows
 local FOOTER_HEIGHT = 30   -- gold / free slots / junk button
-local GROUP_HEADER_HEIGHT = 20  -- category section title row
-local GROUP_GAP = 6             -- space after each section
 
 local frame
 local searchBox
@@ -29,10 +26,6 @@ local bankSearchBox
 local bankFooterText
 local buySlotButton
 local bankButtons = {}
-local bagHeaders = {}
-local bankHeaders = {}
-local groupCheck
-local bankGroupCheck
 local bankBagButtons = {}
 local bankSearchText = ""
 -- Session-only search filters, one set per window. quality is nil
@@ -90,17 +83,6 @@ local function GetDB()
     end
     return BagForeverDB
 end
-
--- Category grouping is on by default (Forever style); the Group
--- checkbox in either window switches both windows to a flat grid.
-local function GroupedEnabled()
-    return GetDB().grouped ~= false
-end
-
-local CATEGORY_NAMES = {
-    "Equipment", "Consumables", "Trade Goods", "Quest",
-    "Miscellaneous", "Junk", "Empty Slots",
-}
 
 local function ItemName(link)
     if not link then return nil end
@@ -390,107 +372,17 @@ local function CollectSlots(bagIds)
     return slots, total, free
 end
 
--- Display info for grouping: category (SortCategory, 7 = empty),
--- quality and name for ordering inside a section. Display only;
--- grouping never moves items in the bags.
-local function EntryGroupInfo(entry)
-    local link = GetContainerItemLink(entry.bag, entry.slot)
-    if not link then
-        return 7, -1, "", 0
-    end
-    local _, count, _, quality = GetContainerItemInfo(entry.bag, entry.slot)
-    local name, _, itemQuality, _, _, itemType, itemSubType, _, equipLoc =
-        GetItemInfo(link)
-    quality = itemQuality or quality or 1
-    local isQuest = false
-    if GetContainerItemQuestInfo then
-        isQuest = GetContainerItemQuestInfo(entry.bag, entry.slot)
-    end
-    local category = SortCategory(quality, itemType, itemSubType,
-        equipLoc, isQuest)
-    return category, quality, name or ItemName(link) or "", count or 1
-end
-
-local function CreateGroupHeader(parent, store, index)
-    local header = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    header:SetJustifyH("LEFT")
-    header:SetTextColor(1, 0.82, 0)
-    store[index] = header
-    return header
-end
-
 -- Lay out a slot grid inside a window scroll area; returns width,
--- height. Grouped mode shows category sections with headers
--- (display order only); flat mode is the plain bag order. The
--- window height is clamped to the screen and the grid scrolls
--- (mouse wheel / scrollbar) when the content is taller.
-local function LayoutGrid(window, store, headers, slots, text,
+-- height. Flat grid in bag order. The window height is clamped to
+-- the screen and the grid scrolls (mouse wheel / scrollbar) when
+-- the content is taller; the scrollbar hides when everything fits.
+local function LayoutGrid(window, store, slots, text,
         headerHeight, cols, filter)
     local gridWidth = cols * SLOT_SIZE + (cols - 1) * SLOT_GAP
     local child = window.scrollChild
 
-    -- Build the display order: a list of header rows and slot rows.
-    local rows = {}
-    if GroupedEnabled() then
-        local buckets = {}
-        for category = 1, 7 do buckets[category] = {} end
-        for _, entry in ipairs(slots) do
-            local category, quality, name, count = EntryGroupInfo(entry)
-            entry.groupQuality = quality
-            entry.groupName = name
-            entry.groupCount = count
-            local bucket = buckets[category]
-            bucket[#bucket + 1] = entry
-        end
-        for category = 1, 7 do
-            local bucket = buckets[category]
-            if #bucket > 0 then
-                if category < 7 then
-                    table.sort(bucket, function(a, b)
-                        if a.groupQuality ~= b.groupQuality then
-                            return a.groupQuality > b.groupQuality
-                        end
-                        local nameA = a.groupName:lower()
-                        local nameB = b.groupName:lower()
-                        if nameA ~= nameB then return nameA < nameB end
-                        return a.groupCount > b.groupCount
-                    end)
-                end
-                rows[#rows + 1] = { header = CATEGORY_NAMES[category]
-                    .. " (" .. #bucket .. ")" }
-                for i = 1, #bucket, cols do
-                    local row = {}
-                    for j = i, math.min(i + cols - 1, #bucket) do
-                        row[#row + 1] = bucket[j]
-                    end
-                    rows[#rows + 1] = row
-                end
-            end
-        end
-    else
-        for i = 1, #slots, cols do
-            local row = {}
-            for j = i, math.min(i + cols - 1, #slots) do
-                row[#row + 1] = slots[j]
-            end
-            rows[#rows + 1] = row
-        end
-    end
-    if #rows == 0 then rows[1] = {} end
-
-    -- Content height from the rows.
-    local contentHeight = 0
-    for _, row in ipairs(rows) do
-        if row.header then
-            if contentHeight > 0 then
-                contentHeight = contentHeight + GROUP_GAP
-            end
-            contentHeight = contentHeight + GROUP_HEADER_HEIGHT
-        else
-            contentHeight = contentHeight + SLOT_SIZE + SLOT_GAP
-        end
-    end
-    contentHeight = math.max(SLOT_SIZE, contentHeight - SLOT_GAP)
+    local rows = math.max(1, math.ceil(#slots / cols))
+    local contentHeight = rows * SLOT_SIZE + (rows - 1) * SLOT_GAP
 
     -- Clamp the visible grid height to the screen.
     local maxWindowHeight = UIParent:GetHeight() * 0.92
@@ -522,40 +414,21 @@ local function LayoutGrid(window, store, headers, slots, text,
         scroll:SetVerticalScroll(maxScroll)
     end
 
-    -- Place headers and slot buttons (pooled; secure attributes
-    -- are set by UpdateButton, refresh never runs in combat).
-    local buttonIndex, headerIndex = 0, 0
-    local y = 0
-    for _, row in ipairs(rows) do
-        if row.header then
-            if y > 0 then y = y + GROUP_GAP end
-            headerIndex = headerIndex + 1
-            local header = headers[headerIndex]
-                or CreateGroupHeader(child, headers, headerIndex)
-            header:ClearAllPoints()
-            header:SetPoint("TOPLEFT", child, "TOPLEFT", 2, -(y + 3))
-            header:SetWidth(gridWidth - 4)
-            header:SetText(row.header)
-            header:Show()
-            y = y + GROUP_HEADER_HEIGHT
-        else
-            for col, entry in ipairs(row) do
-                buttonIndex = buttonIndex + 1
-                local button = store[buttonIndex]
-                    or CreateSlotButton(child, store, buttonIndex)
-                button:ClearAllPoints()
-                button:SetPoint("TOPLEFT", child, "TOPLEFT",
-                    (col - 1) * (SLOT_SIZE + SLOT_GAP), -y)
-                UpdateButton(button, entry.bag, entry.slot, text, filter)
-            end
-            y = y + SLOT_SIZE + SLOT_GAP
-        end
+    -- Place slot buttons (pooled; secure attributes are set by
+    -- UpdateButton, refresh never runs in combat).
+    for index, entry in ipairs(slots) do
+        local button = store[index]
+            or CreateSlotButton(child, store, index)
+        local col = (index - 1) % cols
+        local row = math.floor((index - 1) / cols)
+        button:ClearAllPoints()
+        button:SetPoint("TOPLEFT", child, "TOPLEFT",
+            col * (SLOT_SIZE + SLOT_GAP),
+            -row * (SLOT_SIZE + SLOT_GAP))
+        UpdateButton(button, entry.bag, entry.slot, text, filter)
     end
-    for i = buttonIndex + 1, #store do
+    for i = #slots + 1, #store do
         store[i]:Hide()
-    end
-    for i = headerIndex + 1, #headers do
-        headers[i]:Hide()
     end
     return width, height
 end
@@ -576,7 +449,7 @@ local function Refresh()
     else
         cols = 12
     end
-    local width = LayoutGrid(frame, buttons, bagHeaders, slots,
+    local width = LayoutGrid(frame, buttons, slots,
         searchText, HEADER_HEIGHT, cols, bagsFilter)
     searchBox:SetWidth(width - PADDING * 2 - 24)
     LayoutFilterButtons(bagsFilter, width)
@@ -680,7 +553,7 @@ local function RefreshBank()
 
     local slots, total, free = CollectSlots(BankBagIds())
     local cols = total <= 40 and 8 or 12
-    local width = LayoutGrid(bankFrame, bankButtons, bankHeaders, slots,
+    local width = LayoutGrid(bankFrame, bankButtons, slots,
         bankSearchText, BANK_HEADER_HEIGHT, cols, bankFilter)
     bankSearchBox:SetWidth(width - PADDING * 2 - 24)
     LayoutFilterButtons(bankFilter, width)
@@ -1217,8 +1090,8 @@ local function CreateFilterButtons(parent, filter, onChanged)
     UpdateFilterButtons(filter)
 end
 
--- Scrollable grid area inside a window. Slot buttons and group
--- headers live in the scroll child; scrolling is mouse wheel or
+-- Scrollable grid area inside a window. Slot buttons live in the
+-- scroll child; scrolling is mouse wheel or
 -- the template scrollbar. Scrolling is blocked in combat (secure
 -- buttons inside must not be repositioned under lockdown).
 local function CreateScrollArea(window, onDragStop)
@@ -1250,33 +1123,6 @@ local function CreateScrollArea(window, onDragStop)
     window.scroll = scroll
     window.scrollChild = child
     return scroll
-end
-
-local function UpdateGroupChecks()
-    if groupCheck then groupCheck:SetChecked(GroupedEnabled()) end
-    if bankGroupCheck then bankGroupCheck:SetChecked(GroupedEnabled()) end
-end
-
--- "Group" checkbox in the title row; shared by both windows and
--- persisted in BagForeverDB (default on).
-local function CreateGroupToggle(parent)
-    local check = CreateFrame("CheckButton", nil, parent,
-        "UICheckButtonTemplate")
-    check:SetWidth(24)
-    check:SetHeight(24)
-    check:SetPoint("TOPRIGHT", -96, -8)
-    local label = parent:CreateFontString(nil, "OVERLAY",
-        "GameFontNormalSmall")
-    label:SetPoint("LEFT", check, "RIGHT", -2, 0)
-    label:SetText("Group")
-    check:SetChecked(GroupedEnabled())
-    check:SetScript("OnClick", function(self)
-        GetDB().grouped = self:GetChecked() and true or false
-        UpdateGroupChecks()
-        Refresh()
-        RefreshBank()
-    end)
-    return check
 end
 
 local function CreateMainFrame()
@@ -1320,7 +1166,6 @@ local function CreateMainFrame()
     close:SetScript("OnClick", function() HideWindow(frame) end)
 
     CreateScrollArea(frame, SavePosition)
-    groupCheck = CreateGroupToggle(frame)
 
     searchBox = CreateSearchBox(frame, function(text)
         searchText = text
@@ -1469,7 +1314,6 @@ local function CreateBankFrame()
     close:SetScript("OnClick", function() HideWindow(bankFrame) end)
 
     CreateScrollArea(bankFrame, SaveBankPosition)
-    bankGroupCheck = CreateGroupToggle(bankFrame)
 
     bankSearchBox = CreateSearchBox(bankFrame, function(text)
         bankSearchText = text
@@ -1646,6 +1490,7 @@ loader:SetScript("OnEvent", function(_, event, addonName)
         return
     end
     if addonName ~= ADDON_NAME then return end
+    GetDB().grouped = nil  -- stale 1.2.0 grouping setting
     CreateMainFrame()
     CreateBankFrame()
     InstallHooks()
@@ -1721,20 +1566,12 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         for key, n in pairs(counts) do
             Print("quality bag/item " .. key .. ": " .. n)
         end
-    elseif msg == "group" then
-        GetDB().grouped = not GroupedEnabled()
-        UpdateGroupChecks()
-        Refresh()
-        RefreshBank()
-        Print("Category grouping "
-            .. (GroupedEnabled() and "on." or "off."))
     elseif msg == "sort" then
         StartSort("bags")
     elseif msg == "sortbank" then
         StartSort("bank")
     elseif msg == "help" then
-        Print("/bagforever - toggle | group - category sections | "
-            .. "sort - sort bags | "
+        Print("/bagforever - toggle | sort - sort bags | "
             .. "sortbank - sort bank | reset - position | "
             .. "default - default bags | scale 1.2 - size")
     else
