@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.7
+Version: 1.5.8
 
 ## Install
 
@@ -61,9 +61,10 @@ Version: 1.5.7
   (no sockets opens nothing; blocked in combat; works in
   the bags, the bank bags and the main bank container);
   Shift+left-click copies
-  the item -- linking it in chat while the chat edit box is
-  open, or filling the auction search box with the item name
-  on the Browse tab. Holding Shift while hovering an
+  the item name -- into Auctionator's Buy search box while
+  that tab is showing, linking it in chat while the chat
+  edit box is open, or filling the auction search box with
+  the item name on the Browse tab. Holding Shift while hovering an
   equippable item compares it with the equipped item(s),
   including the stat change if you equip it (green gains,
   red losses). Ctrl-click to dress up (either button),
@@ -319,3 +320,15 @@ item and Shift+right-click still splits a stack.
   debug also prints tocVersion= so a stale .toc is
   visible. Replace BagForever.lua AND BagForever.toc
   (keep the media folder) and /reload.
+- 1.5.8: Shift+left-click now copies the item name into
+  Auctionator's Buy search box (the global Atr_Search_Box)
+  while the Buy tab is showing. The old code only knew
+  Blizzard's Browse box and tested IsShown(), which can
+  stay true while hidden behind the Auctionator pane, so
+  the name went into a hidden box and nothing visibly
+  happened. Both search boxes are now tested with
+  IsVisible(), Auctionator Buy takes precedence while
+  visible, the name comes from a fresh container link
+  (bracketed link name if GetItemInfo has not cached the
+  item yet), and /bagforever debug prints
+  atrSearchVisible=/browseVisible=.

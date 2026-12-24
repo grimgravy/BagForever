@@ -1,4 +1,4 @@
--- BagForever 1.5.7: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.8: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.7"
+local VERSION = "1.5.8"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -1523,35 +1523,67 @@ local function ButtonPreClick(self, mouseButton)
             end
             return
         end
-        -- Shift+left-click copies the item: link into chat
-        -- while the chat edit box is open, or the item name
-        -- into the auction search box on the Browse tab.
-        local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
-        if editBox then
-            ChatEdit_InsertLink(plain.link)
+        -- Shift+left-click copies the item name/link. Fresh
+        -- link/name from the container (plain.link can lag a
+        -- loot/sell), with the link's bracketed name as the
+        -- fallback for an item GetItemInfo has not cached yet.
+        local link = GetContainerItemLink(bag, slot)
+            or plain.link
+        local itemName = link and GetItemInfo(link)
+        if not itemName and link then
+            itemName = link:match("%[(.-)%]")
+        end
+        -- Auctionator's Buy tab first, while its search box
+        -- is actually on screen: the default bags reach it
+        -- through Auctionator's own modified-click hook,
+        -- which our custom buttons never trigger, and the
+        -- old code only knew Blizzard's Browse box -- whose
+        -- IsShown() can stay true while hidden behind the
+        -- Auctionator pane, so the name went into a hidden
+        -- box and nothing visibly happened. IsVisible() is
+        -- the test that distinguishes the tab really showing.
+        -- The 3.3.5 Auctionator Buy search edit box is the
+        -- global Atr_Search_Box.
+        local atrSearch = Atr_Search_Box
+        if itemName and atrSearch and atrSearch.IsVisible
+            and atrSearch:IsVisible() then
+            atrSearch:SetText(itemName)
+            if atrSearch.HighlightText then
+                atrSearch:HighlightText()
+            end
+            if atrSearch.SetFocus then
+                atrSearch:SetFocus()
+            end
             return
         end
-        -- Shift-click with the auction Browse tab open fills the
-        -- auction search box with the item name, like the
-        -- default bags (ChatEdit_InsertLink does this for
-        -- Blizzard buttons; our buttons must do it themselves).
-        -- The 3.3.5 search edit box is the global BrowseName.
-        local browseName = BrowseName or AuctionFrameBrowseName
-        if browseName and AuctionFrame and AuctionFrame:IsShown()
-            and (not AuctionFrameBrowse
-                or AuctionFrameBrowse:IsShown()) then
-            local itemName = GetItemInfo(plain.link)
-            if itemName then
-                browseName:SetText(itemName)
-                if browseName.SetFocus then
-                    browseName:SetFocus()
-                end
-                return
-            end
+        -- Link into chat while the chat edit box is open.
+        local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+        if editBox then
+            ChatEdit_InsertLink(link)
+            return
         end
-        -- No chat focus and no auction Browse tab: do
-        -- nothing (never pick the stack up on Shift, and
-        -- splitting is Shift+right-click now).
+        -- Shift-click with the auction Browse tab open fills
+        -- the auction search box with the item name, like
+        -- the default bags (ChatEdit_InsertLink does this
+        -- for Blizzard buttons; our buttons must do it
+        -- themselves). The 3.3.5 search edit box is the
+        -- global BrowseName; require it really visible, not
+        -- merely shown behind another auction tab/addon pane.
+        local browseName = BrowseName or AuctionFrameBrowseName
+        if itemName and browseName and browseName.IsVisible
+            and browseName:IsVisible() then
+            browseName:SetText(itemName)
+            if browseName.HighlightText then
+                browseName:HighlightText()
+            end
+            if browseName.SetFocus then
+                browseName:SetFocus()
+            end
+            return
+        end
+        -- No Auctionator Buy tab, chat focus or auction
+        -- Browse tab: do nothing (never pick the stack up
+        -- on Shift, and splitting is Shift+right-click now).
         return
     end
 
@@ -3844,6 +3876,12 @@ SlashCmdList["BAGFOREVER"] = function(msg)
                 MailFrame and MailFrame:IsShown() or false)
             .. " auctionShown=" .. tostring(
                 AuctionFrame and AuctionFrame:IsShown() or false)
+            .. " atrSearchVisible=" .. tostring(
+                Atr_Search_Box and Atr_Search_Box.IsVisible
+                and Atr_Search_Box:IsVisible() or false)
+            .. " browseVisible=" .. tostring(
+                BrowseName and BrowseName.IsVisible
+                and BrowseName:IsVisible() or false)
             .. " type2=" .. tostring(
                 sample and sample:GetAttribute("type2"))
             .. " type=" .. tostring(
