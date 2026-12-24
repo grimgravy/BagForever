@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.22
+Version: 1.4.23
 
 ## Install
 
@@ -89,7 +89,13 @@ Version: 1.4.22
   name, with empty slots at the end. Items move one at a time;
   closing the window stops the sort.
 - Draggable windows; positions and scale are remembered per account
-  (`BagForeverDB` SavedVariables). By default combat-open mode
+  (`BagForeverDB` SavedVariables). Dragging by the title bar (or
+  empty grid space) also works during combat: the secure slot
+  buttons make the window a protected parent that the client
+  will not move under combat lockdown, so in combat you drag a
+  gold ghost outline instead and the window jumps to the
+  dropped spot — saving its position — the moment combat ends.
+  By default combat-open mode
   is on: the Bags window opens instantly even during combat.
   There is no invisible click blocker over the closed bags:
   slot hit rects shrink to nothing while closed (applied out
@@ -204,6 +210,12 @@ Version: 1.4.22
     other LOW-strata unit frames are above it, so their
     buttons receive the click first.
   Toggling the mode during combat applies when combat ends.
+  Moving a window is likewise protected in combat (the secure
+  slot buttons make it a protected parent), so dragging during
+  combat moves a ghost outline and the real window follows to
+  the dropped spot when combat ends; the title-bar drag handle
+  is a plain frame, so the drag can start even when the bags
+  were opened mid-combat.
   Either way, structural grid refresh (layout, slot
   attributes), sorting and selling junk are deferred or
   paused until combat ends; icons, counts, cooldowns and

@@ -13,6 +13,11 @@
 -- ApplyWindowLayering), below Healium and other unit frames,
 -- so healing frames stay visible and clickable above the
 -- bags even while the closed window is alpha 0 in combat.
+-- Dragging in combat moves a plain ghost outline instead of
+-- the window itself (the secure slot buttons make the window
+-- a protected parent, which the client will not move under
+-- lockdown); the window jumps to the dropped spot and saves
+-- its position when combat ends. See StartWindowDrag.
 -- The clean mode (/bagforever combatopen) really
 -- shows/hides instead, at the cost of opening in combat
 -- waiting for combat to end.
@@ -458,8 +463,11 @@ end
 -- stale state. Consequence: closing in combat keeps the frame
 -- itself mouse-enabled until combat ends, and opening in combat leaves
 -- frame/scroll mouse off until combat ends -- slot and control
--- children stay clickable either way, and frame dragging /
--- grid scrolling are already blocked in combat.
+-- children stay clickable either way. Grid scrolling is
+-- blocked in combat; dragging still works there through the
+-- plain title drag handle (see CreateDragHandle), which
+-- moves a ghost outline and queues the real move for combat
+-- end, since the window itself is a protected parent.
 local function RegisterMouseControl(window, control)
     if not window or not control then return end
     window.bfMouseControls = window.bfMouseControls or {}
@@ -2383,6 +2391,138 @@ local function CreateFilterButtons(parent, filter, onChanged)
     UpdateFilterButtons(filter)
 end
 
+
+-- Dragging a window. Out of combat the window itself moves
+-- (StartMoving). In combat it cannot: the secure slot
+-- buttons make the window (and the scroll frame) a
+-- protected parent, and the client refuses to move, show,
+-- hide or re-anchor protected frames under lockdown --
+-- calling StartMoving there is the "Interface action
+-- failed because of an AddOn" error, so the old code simply
+-- ignored drags in combat and the window could not be moved
+-- at all mid-fight. Instead, a plain ghost outline (no
+-- secure children, parented to UIParent, mouse disabled so
+-- it never blocks Healium or anything else) follows the
+-- mouse, and on drop the real move is queued through
+-- DeferOrRun: the window jumps to the dropped spot and
+-- saves its position the moment combat ends (immediately
+-- if combat already ended while dragging). The ghost is
+-- sized and scaled like the window and clamped to screen,
+-- so the outline is exactly where the window will land.
+local dragGhost
+local dragGhostWindow
+local dragGhostSave
+
+local function FinishGhostDrag()
+    if not dragGhostWindow then return end
+    local window, save = dragGhostWindow, dragGhostSave
+    dragGhostWindow, dragGhostSave = nil, nil
+    dragGhost:StopMovingOrSizing()
+    local left, bottom = dragGhost:GetLeft(), dragGhost:GetBottom()
+    dragGhost:Hide()
+    if not left or not bottom then return end
+    DeferOrRun(function()
+        window:ClearAllPoints()
+        window:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
+            left, bottom)
+        if save then save() end
+    end)
+    if InCombatLockdown() then
+        Print("window will move there when combat ends.")
+    end
+end
+
+local function StartWindowDrag(window, save)
+    if not WindowIsOpen(window) then return end
+    if not InCombatLockdown() then
+        window:StartMoving()
+        return
+    end
+    if dragGhostWindow then FinishGhostDrag() end
+    if not dragGhost then
+        dragGhost = CreateFrame("Frame", nil, UIParent)
+        dragGhost:SetFrameStrata("MEDIUM")
+        dragGhost:SetFrameLevel(50)
+        dragGhost:SetMovable(true)
+        dragGhost:SetClampedToScreen(true)
+        dragGhost:EnableMouse(false)
+        dragGhost:SetBackdrop({
+            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = true, tileSize = 16, edgeSize = 16,
+            insets = { left = 4, right = 4, top = 4, bottom = 4 },
+        })
+        dragGhost:SetBackdropColor(0.05, 0.035, 0.025, 0.45)
+        dragGhost:SetBackdropBorderColor(1, 0.82, 0.25, 1)
+        local label = dragGhost:CreateFontString(nil, "OVERLAY",
+            "GameFontNormal")
+        label:SetPoint("TOP", 0, -12)
+        label:SetTextColor(1, 0.82, 0.25)
+        label:SetText("Release to move here when combat ends")
+        -- If the window is closed mid-drag its drag handle
+        -- loses mouse and OnDragStop may never fire; finish
+        -- as soon as the button is actually released so the
+        -- ghost cannot stick to the cursor.
+        dragGhost:SetScript("OnUpdate", function()
+            if dragGhostWindow
+                and not IsMouseButtonDown("LeftButton") then
+                FinishGhostDrag()
+            end
+        end)
+        dragGhost:Hide()
+    end
+    dragGhostWindow, dragGhostSave = window, save
+    dragGhost:SetScale(window:GetScale())
+    dragGhost:SetWidth(window:GetWidth())
+    dragGhost:SetHeight(window:GetHeight())
+    dragGhost:ClearAllPoints()
+    dragGhost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
+        window:GetLeft() or 0, window:GetBottom() or 0)
+    dragGhost:Show()
+    dragGhost:StartMoving()
+end
+
+local function StopWindowDrag(window, save)
+    if dragGhostWindow == window then
+        FinishGhostDrag()
+        return
+    end
+    -- Direct (out-of-combat) drag. Combat may have started
+    -- mid-drag; StopMovingOrSizing on a protected parent is
+    -- then deferred like before, and the window follows the
+    -- mouse until combat ends in that rare case.
+    DeferOrRun(function()
+        window:StopMovingOrSizing()
+        if save then save() end
+    end)
+end
+
+-- Plain drag handle over the title bar. Needed in combat:
+-- opening the bags there leaves the window/scroll mouse
+-- state deferred off until combat ends (see
+-- SetWindowMouseState), so drags starting on the window
+-- frame itself never fire; this insecure child is a
+-- registered mouse control, so its mouse toggles with the
+-- open state immediately, in or out of combat, and a
+-- closed alpha-0 window still eats no clicks. It stops
+-- short of the close button so that stays clickable.
+local function CreateDragHandle(window, save)
+    local handle = CreateFrame("Frame", nil, window)
+    handle:SetPoint("TOPLEFT", 0, 0)
+    handle:SetPoint("TOPRIGHT", -34, 0)
+    handle:SetHeight(36)
+    handle:EnableMouse(true)
+    handle:RegisterForDrag("LeftButton")
+    RegisterMouseControl(window, handle)
+    handle:SetScript("OnDragStart", function()
+        StartWindowDrag(window, save)
+    end)
+    handle:SetScript("OnDragStop", function()
+        StopWindowDrag(window, save)
+    end)
+    return handle
+end
+
 -- Scrollable grid area inside a window. Slot buttons live in the
 -- scroll child; scrolling is mouse wheel or
 -- the template scrollbar. Scrolling is blocked in combat (secure
@@ -2441,17 +2581,10 @@ local function CreateScrollArea(window, onDragStop)
     -- Dragging from empty grid space moves the window.
     scroll:RegisterForDrag("LeftButton")
     scroll:SetScript("OnDragStart", function()
-        if not InCombatLockdown() and WindowIsOpen(window) then
-            window:StartMoving()
-        end
+        StartWindowDrag(window, onDragStop)
     end)
     scroll:SetScript("OnDragStop", function()
-        -- combat may have started mid-drag; StopMovingOrSizing on
-        -- a secure-parent window is protected under lockdown
-        DeferOrRun(function()
-            window:StopMovingOrSizing()
-            if onDragStop then onDragStop() end
-        end)
+        StopWindowDrag(window, onDragStop)
     end)
     window.scroll = scroll
     window.scrollChild = child
@@ -2574,15 +2707,10 @@ local function CreateMainFrame()
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", function(self)
-        if not InCombatLockdown() and bagsOpen then
-            self:StartMoving()
-        end
+        StartWindowDrag(self, SavePosition)
     end)
     frame:SetScript("OnDragStop", function(self)
-        DeferOrRun(function()
-            self:StopMovingOrSizing()
-            SavePosition()
-        end)
+        StopWindowDrag(self, SavePosition)
     end)
     ApplyWindowSkin(frame)
     frame:SetScript("OnUpdate", OnUpdate)
@@ -2616,6 +2744,7 @@ local function CreateMainFrame()
 
     CreateTitleBar(frame, "Bags",
         "Interface\\Icons\\INV_Misc_Bag_08", true, true)
+    CreateDragHandle(frame, SavePosition)
     CreateCloseButton(frame, function() HideWindow(frame) end)
 
     CreateScrollArea(frame, SavePosition)
@@ -2763,15 +2892,10 @@ local function CreateBankFrame()
     bankFrame:EnableMouse(true)
     bankFrame:RegisterForDrag("LeftButton")
     bankFrame:SetScript("OnDragStart", function(self)
-        if not InCombatLockdown() and WindowIsOpen(bankFrame) then
-            self:StartMoving()
-        end
+        StartWindowDrag(self, SaveBankPosition)
     end)
     bankFrame:SetScript("OnDragStop", function(self)
-        DeferOrRun(function()
-            self:StopMovingOrSizing()
-            SaveBankPosition()
-        end)
+        StopWindowDrag(self, SaveBankPosition)
     end)
     ApplyWindowSkin(bankFrame)
     bankFrame:SetScript("OnUpdate", OnUpdate)
@@ -2796,6 +2920,7 @@ local function CreateBankFrame()
 
     CreateTitleBar(bankFrame, "Bank",
         "Interface\\AddOns\\BagForever\\media\\bank", false)
+    CreateDragHandle(bankFrame, SaveBankPosition)
     CreateCloseButton(bankFrame, function() HideWindow(bankFrame) end)
 
     CreateScrollArea(bankFrame, SaveBankPosition)
