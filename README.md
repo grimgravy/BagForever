@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.1
+Version: 1.5.2
 
 ## Install
 
@@ -264,3 +264,7 @@ hold Shift while hovering to compare with the equipped
 item(s), including the stat change if you equip it (green
 gains, red losses). Shift+left-click still copies/links the
 item and Shift+right-click still splits a stack.
+
+- 1.5.2: fractional stat changes in the Shift comparison
+  (weapon DPS) now show one decimal place, e.g.
+  -67.1 Damage Per Second instead of -67.053558349609.

@@ -1,4 +1,4 @@
--- BagForever 1.5.1: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.2: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -315,10 +315,16 @@ local function AddStatDiffLines(tip, newLink, equippedLink)
     tip:AddLine("Stat change if equipped:", 1, 0.82, 0.25)
     for _, line in ipairs(lines) do
         local sign = line.diff > 0 and "+" or ""
+        -- DPS (and any fractional stat) comes back as a long float
+        -- like -67.053558349609; show one decimal, integers as-is.
+        local value = line.diff
+        if value % 1 ~= 0 then
+            value = string.format("%.1f", value)
+        end
         if line.diff > 0 then
-            tip:AddLine(sign .. line.diff .. " " .. line.name, 0.2, 1, 0.2)
+            tip:AddLine(sign .. value .. " " .. line.name, 0.2, 1, 0.2)
         else
-            tip:AddLine(sign .. line.diff .. " " .. line.name, 1, 0.25, 0.25)
+            tip:AddLine(sign .. value .. " " .. line.name, 1, 0.25, 0.25)
         end
     end
 end
