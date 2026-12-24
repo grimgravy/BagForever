@@ -37,6 +37,10 @@ local bankClosingFromEvent = false
 local bagsOpenedForBank = false
 local SuppressDefaultBank
 local RestoreDefaultBank
+-- Defined with the filter buttons below, but called from Refresh /
+-- RefreshBank above; forward-declared so those calls see the local
+-- instead of a nil global.
+local LayoutFilterButtons
 local sellQueue = {}
 local sellTimer = 0
 
@@ -989,7 +993,7 @@ local function UpdateFilterButtons(filter)
 end
 
 -- Stretch the filter rows to the window width (called from Refresh).
-local function LayoutFilterButtons(filter, width)
+LayoutFilterButtons = function(filter, width)
     if not filter.buttons then return end
     local buttonWidth = (width - PADDING * 2 - 5 * 4) / 6
     for _, group in ipairs({ "quality", "category" }) do
