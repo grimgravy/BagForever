@@ -6,18 +6,22 @@
 -- default combat-open mode is on: the Bags window is always
 -- shown internally with alpha toggled so it opens instantly
 -- in combat. There is no invisible click blocker: slot hit
--- rects shrink to nothing while closed (applied out of
--- combat) so clicks reach creatures and other frames behind
--- it instead. Both windows also sit in the BACKGROUND strata
--- at frame level 1 and are not toplevel (see
--- ApplyWindowLayering), below Healium and other unit frames,
--- so healing frames stay visible and clickable above the
--- bags even while the closed window is alpha 0 in combat.
--- Dragging in combat moves a plain ghost outline instead of
--- the window itself (the secure slot buttons make the window
--- a protected parent, which the client will not move under
--- lockdown); the window jumps to the dropped spot and saves
--- its position when combat ends. See StartWindowDrag.
+-- rects shrink to nothing while closed so clicks reach
+-- creatures and other frames behind it instead. Both
+-- windows also sit in the BACKGROUND strata at frame level
+-- 1 and are not toplevel (see ApplyWindowLayering), below
+-- Healium and other unit frames, so healing frames stay
+-- visible and clickable above the bags even while the
+-- closed window is alpha 0 in combat.
+-- The windows themselves are plain frames: the secure slot
+-- buttons are separate UIParent overlays, not children of
+-- (or anchored into) the window, the same decoupling
+-- CharForever uses for its trinket slots and Healium-style
+-- frames use to stay movable. The window therefore drags
+-- directly during combat; the secure overlays are synced
+-- over the plain slots only out of combat (see
+-- SyncSecureOverlays), so after a move in combat the
+-- secure right-click layer catches up when combat ends.
 -- The clean mode (/bagforever combatopen) really
 -- shows/hides instead, at the cost of opening in combat
 -- waiting for combat to end.
@@ -65,21 +69,50 @@ local LayoutFilterButtons
 local sellQueue = {}
 local sellTimer = 0
 
--- Slot buttons are secure (SecureActionButtonTemplate) so that
--- right-click item use goes through the secure path instead of
--- tainted addon code calling UseContainerItem, which the game
--- blocks for protected items (blocked-action error). Secure frames and their parents
--- cannot be shown, hidden, moved, scaled or re-attributed during
--- combat, so those operations are deferred until combat ends.
+-- Each slot is two buttons. The plain button inside the
+-- window draws the icon/count/border and handles hover and
+-- insecure clicks. The secure button
+-- (SecureActionButtonTemplate) is a separate overlay
+-- parented to UIParent, deliberately NOT a child of the
+-- window and NOT anchored to anything inside it, so
+-- right-click item use goes through the secure path
+-- instead of tainted addon code calling UseContainerItem,
+-- which the game blocks for protected items
+-- (blocked-action error), without making the window a
+-- protected parent. Anchoring a secure frame into the
+-- window would make showing/moving/scaling the window in
+-- combat move a secure frame from insecure code, which
+-- the client blocks ("Interface action failed because of
+-- an AddOn"). Decoupled, the plain window opens, closes
+-- and drags in combat like Healium's frames; the overlays
+-- are positioned over the plain slots and given mouse /
+-- hit rects only out of combat (SyncSecureOverlays), and
+-- in combat they only fade with the window (SetAlpha is
+-- allowed on secure frames). Tradeoffs: opening in combat
+-- after closing out of combat leaves the overlays
+-- mouse-disabled until combat ends (the plain slots still
+-- show tooltips and take left clicks at the right place;
+-- secure right-click use waits), closing or moving the
+-- window in combat leaves the invisible overlays
+-- mouse-enabled at the old slot positions until combat
+-- ends (they sit in the BACKGROUND strata, below Healium,
+-- so healing buttons still win the click there, but a
+-- right click exactly on an old slot position could still
+-- use that item), and right-click use at the window's new
+-- position waits for the overlays to re-sync when combat
+-- ends. overlaysStale marks a window moved/scaled in
+-- combat so its overlays stay faded until that re-sync.
+local overlaysStale = {}
 local deferredActions = {}
 local pendingRefresh = false
 local pendingBankRefresh = false
--- Visual-hide state for closing a window during combat. The real
--- Hide() of a secure-parent window is protected in combat, and so
--- is EnableMouse on it, but SetAlpha is not, so the window can
--- disappear immediately and be really hidden when combat ends.
--- There is no invisible click blocker; closed-state slot hit
--- rects shrink instead (see SetSlotHitRects).
+-- Visual-hide state for closing a window during combat in
+-- clean (combat-open off) mode: alpha 0 at once, real Hide
+-- when combat ends, so reopening during the same combat is
+-- instant. There is no invisible click blocker; plain slot
+-- hit rects shrink immediately and the secure overlays fade
+-- (their mouse state settles at combat end, below Healium
+-- meanwhile; see SyncSecureOverlays).
 -- pendingShow tracks a Show
 -- queued for combat end so a second toggle can cancel it instead
 -- of queueing another Show.
@@ -90,8 +123,8 @@ local pendingShow = {}
 -- frame:IsShown(): in default mode an open requested in combat
 -- is queued (bagsOpen true, frame still hidden), and in
 -- combat-open mode the frame is always shown (alpha 0 when
--- closed) so it can open during combat, where
--- Show() of a secure-parent window is protected.
+-- closed) so it opens instantly during combat with its
+-- grid already laid out.
 -- bagsFrameHidden is true only in default-bags mode; an
 -- external hide in combat-open mode sets bagsNeedsReshow so
 -- the loader can restore the always-shown state out of combat.
@@ -149,7 +182,8 @@ local cursorSetByUs = false
 -- show a tooltip or context cursor for it. (Secure right-click
 -- use cannot be guarded this way; closed-state hit-rect
 -- shrinking keeps clicks off invisible slots when it has
--- been applied out of combat.)
+-- been applied out of combat, and the overlays' BACKGROUND
+-- strata keeps Healium clickable above them meanwhile.)
 local function WindowIsOpen(window)
     if not window then return true end
     if frame and window == frame then
@@ -326,7 +360,7 @@ end
 local function ButtonOnLeave(self)
     HideCompareTooltips()
     GameTooltip:Hide()
-    if hoveredButton == self then
+    if hoveredButton == (self.plainButton or self) then
         hoveredButton = nil
     end
     UpdateHoverCursor()
@@ -358,7 +392,8 @@ local function RightClickType2()
     return "item"
 end
 
--- Set type2 on every existing slot button (bags + bank) to match
+-- Set type2 on every existing secure slot overlay (bags +
+-- bank) to match
 -- the current context: nil while a context window is open (so
 -- the secure handler does not equip/use), "item" otherwise.
 -- SetAttribute on secure buttons is protected in combat, so this
@@ -369,10 +404,14 @@ local function ApplyRightClickMode()
     DeferOrRun(function()
         local mode = RightClickType2()
         for _, button in ipairs(buttons) do
-            button:SetAttribute("type2", mode)
+            if button.secureOverlay then
+                button.secureOverlay:SetAttribute("type2", mode)
+            end
         end
         for _, button in ipairs(bankButtons) do
-            button:SetAttribute("type2", mode)
+            if button.secureOverlay then
+                button.secureOverlay:SetAttribute("type2", mode)
+            end
         end
     end)
 end
@@ -449,53 +488,108 @@ local function SetTextRegionsHidden(window, hidden)
     walk(window)
 end
 
--- Restore a visually hidden window to normal alpha. Safe in
--- combat: SetAlpha is not protected.
 -- Match a window's mouse state to its open state, so a closed
 -- (alpha-0) window does not eat clicks meant for players/the
--- world behind it. Insecure header/footer controls (search box,
--- filter/sort/sell/close/buy buttons, bank bag buttons,
--- scrollbar) are not protected, so their mouse toggles
--- immediately, even in combat. The window frame and scroll
--- frame are parents of secure slot buttons, so toggling their
--- mouse is protected in combat and deferred; the deferred run
--- recomputes the open state, so queued toggles cannot leave a
--- stale state. Consequence: closing in combat keeps the frame
--- itself mouse-enabled until combat ends, and opening in combat leaves
--- frame/scroll mouse off until combat ends -- slot and control
--- children stay clickable either way. Grid scrolling is
--- blocked in combat; dragging still works there through the
--- plain title drag handle (see CreateDragHandle), which
--- moves a ghost outline and queues the real move for combat
--- end, since the window itself is a protected parent.
+-- world behind it. The window, scroll frame, header/footer
+-- controls and plain slot buttons are all plain frames, so
+-- their mouse toggles immediately, even in combat. Only the
+-- secure overlays' mouse/hit-rect/position sync waits for
+-- combat to end (see SyncSecureOverlays). Grid scrolling
+-- stays blocked in combat so the plain slots cannot slide
+-- away from their overlays mid-fight; dragging the window
+-- itself works in combat (see StartWindowDrag).
 local function RegisterMouseControl(window, control)
     if not window or not control then return end
     window.bfMouseControls = window.bfMouseControls or {}
     window.bfMouseControls[#window.bfMouseControls + 1] = control
 end
 
--- Slot hit rects shrink to nothing while the window is
--- closed, so clicks on a creature behind a closed (alpha-0,
--- combat-open) window reach the world instead of landing on
--- invisible secure slot buttons; there is no invisible click
--- blocker. Children keep their own mouse state, so disabling
--- the window frame's mouse alone does not free the grid area.
--- SetHitRectInsets on secure buttons is protected in combat,
--- so it is deferred under lockdown and recomputes the open
--- state when it runs. Consequence: closing out of combat
--- frees the grid immediately, but opening in combat after
--- that leaves slots unclickable until combat ends (hit rects
--- restore then); closing in combat keeps slot hit rects --
--- and the risk that a right click exactly on an invisible
--- secure slot uses the item -- until combat ends.
-local function SetSlotHitRects(window)
+-- Sync a window's secure slot overlays over its plain slots.
+-- The overlays are UIParent children with no anchor into the
+-- window, so their position/size over the plain slots, and
+-- their mouse/hit-rect state, can only be (re)applied out
+-- of combat; in combat this only fades them with the window
+-- (SetAlpha is allowed on secure frames) and toggles the
+-- plain slots' mouse, which is combat-safe. Slots scrolled
+-- partly out of the grid viewport get their hit rects
+-- clipped to the visible part (the overlays are not clipped
+-- by the scroll frame, so without this a scrolled-out slot
+-- would stay clickable over the header/footer); fully
+-- scrolled-out slots are inactive. Closed windows shrink
+-- every slot hit rect to nothing, so clicks reach creatures
+-- and Healium behind the closed alpha-0 bags; there is no
+-- invisible click blocker. A window moved/scaled in combat
+-- is marked overlaysStale: its overlays stay faded at the
+-- old positions (BACKGROUND strata, below Healium) until
+-- this runs out of combat and re-seats them.
+local function SyncSecureOverlays(window)
+    if not window then
+        if frame then SyncSecureOverlays(frame) end
+        if bankFrame then SyncSecureOverlays(bankFrame) end
+        return
+    end
+    local open = WindowIsOpen(window)
     local store = (window == bankFrame) and bankButtons or buttons
-    DeferOrRun(function()
-        local inset = WindowIsOpen(window) and 0 or 1000
-        for _, button in ipairs(store) do
-            button:SetHitRectInsets(inset, inset, inset, inset)
+    local scroll = window.scroll
+    local lockdown = InCombatLockdown()
+    if not lockdown then
+        overlaysStale[window] = nil
+    end
+    for _, plain in ipairs(store) do
+        local topOver, bottomOver = 0, 0
+        local inView = plain:IsShown()
+        if inView and scroll and plain:GetTop()
+            and scroll:GetTop() then
+            topOver = math.max(0, plain:GetTop() - scroll:GetTop())
+            bottomOver = math.max(0,
+                scroll:GetBottom() - plain:GetBottom())
+            if topOver >= SLOT_SIZE or bottomOver >= SLOT_SIZE then
+                inView = false
+            end
         end
-    end)
+        local active = open and inView
+        -- Plain slot: mouse/hit rect toggle immediately,
+        -- in or out of combat, so a closed window frees the
+        -- grid at once and an opened one shows tooltips and
+        -- takes left clicks even before the secure overlays
+        -- re-sync at combat end.
+        plain:EnableMouse(active)
+        if active then
+            plain:SetHitRectInsets(0, 0, topOver, bottomOver)
+        else
+            plain:SetHitRectInsets(1000, 1000, 1000, 1000)
+        end
+        local overlay = plain.secureOverlay
+        if overlay then
+            overlay:SetAlpha(active and not overlaysStale[window]
+                and 1 or 0)
+            if not lockdown then
+                local ratio = plain:GetEffectiveScale()
+                    / UIParent:GetEffectiveScale()
+                if plain:IsShown() and plain:GetLeft()
+                    and plain:GetTop() then
+                    -- Clip the overlay itself to the visible
+                    -- part of a partly scrolled-out slot, so
+                    -- its highlight cannot spill over the
+                    -- header/footer (it is not scroll-clipped).
+                    local visibleHeight = math.max(1,
+                        plain:GetHeight() - topOver - bottomOver)
+                    overlay:SetWidth(plain:GetWidth() * ratio)
+                    overlay:SetHeight(visibleHeight * ratio)
+                    overlay:ClearAllPoints()
+                    overlay:SetPoint("TOPLEFT", UIParent,
+                        "BOTTOMLEFT", plain:GetLeft() * ratio,
+                        (plain:GetTop() - topOver) * ratio)
+                end
+                overlay:EnableMouse(active)
+                if active then
+                    overlay:SetHitRectInsets(0, 0, 0, 0)
+                else
+                    overlay:SetHitRectInsets(1000, 1000, 1000, 1000)
+                end
+            end
+        end
+    end
 end
 
 local function SetWindowMouseState(window)
@@ -505,17 +599,16 @@ local function SetWindowMouseState(window)
             control:EnableMouse(open)
         end
     end
-    DeferOrRun(function()
-        local nowOpen = WindowIsOpen(window)
-        window:EnableMouse(nowOpen)
-        if window.scroll then
-            window.scroll:EnableMouse(nowOpen)
-            window.scroll:EnableMouseWheel(nowOpen)
-        end
-    end)
-    SetSlotHitRects(window)
+    window:EnableMouse(open)
+    if window.scroll then
+        window.scroll:EnableMouse(open)
+        window.scroll:EnableMouseWheel(open)
+    end
+    SyncSecureOverlays(window)
 end
 
+-- Restore a visually hidden window to normal alpha. Safe in
+-- combat: SetAlpha is not protected.
 local function RestoreVisual(window)
     visuallyHidden[window] = nil
     pendingHide[window] = nil
@@ -528,7 +621,7 @@ end
 -- Combat-open mode: always-shown frame, alpha 1 when open,
 -- alpha 0 when closed (SetAlpha is not protected, so this
 -- works in combat). Closed-state slot hit rects shrink so
--- clicks pass through (see SetSlotHitRects).
+-- clicks pass through (see SyncSecureOverlays).
 -- Default mode: no alpha trick. Open
 -- means really shown at alpha 1; closed means really hidden
 -- (HideWindow does that), except for the brief visual hide
@@ -541,6 +634,7 @@ end
 local function SyncBagsWindow()
     if not frame then return end
     if GetDB().useDefault then
+        SyncSecureOverlays(frame)
         return
     end
     if CombatOpenEnabled() then
@@ -584,13 +678,12 @@ local function VisualHide(window)
     window:SetAlpha(0)
     -- Same coin-escape leak as Bags (bank "Buy slot" cost).
     SetTextRegionsHidden(window, true)
+    -- Plain slots/window lose mouse immediately; the secure
+    -- overlays fade but keep their mouse state until combat
+    -- ends, so for the brief visual hide a right click
+    -- exactly on an invisible secure slot could use the item
+    -- until then (below Healium, which still wins clicks).
     SetWindowMouseState(window)
-    -- NOTE: no EnableMouse(false) here - on a window containing
-    -- secure buttons that call is protected in combat and was
-    -- the "Interface action failed because of an AddOn" error.
-    -- Hit-rect shrinking is deferred in combat, so for the
-    -- brief visual hide a right click exactly on an invisible
-    -- secure slot could use the item until combat ends.
     if window == frame and searchBox then
         searchBox:ClearFocus()
     elseif window == bankFrame and bankSearchBox then
@@ -611,9 +704,9 @@ local function ShowWindow(window)
             pendingShow[frame] = nil
             if not frame:IsShown() then
                 -- Really hidden (default mode toggled in combat,
-                -- or an external hide): Show() is protected in
-                -- combat, so the loader restores it when combat
-                -- ends.
+                -- or an external hide): the loader restores the
+                -- always-shown state when combat ends, when the
+                -- grid and overlays can fully re-sync.
                 bagsNeedsReshow = true
                 if not InCombatLockdown() then
                     bagsNeedsReshow = false
@@ -628,7 +721,7 @@ local function ShowWindow(window)
         bagsNeedsReshow = false
         if visuallyHidden[frame] then
             -- Closed visually during this combat and reopened:
-            -- still technically shown, so no protected call.
+            -- still technically shown, so it comes straight back.
             RestoreVisual(frame)
             SyncBagsWindow()
             return
@@ -638,8 +731,9 @@ local function ShowWindow(window)
             return
         end
         if InCombatLockdown() then
-            -- A hidden secure-parent window cannot be shown in
-            -- combat; queue it for combat end, cancellable by
+            -- Clean mode keeps its tradeoff: opening during
+            -- combat waits for combat end (when layout and
+            -- secure overlays can fully sync), cancellable by
             -- toggling closed again (HideWindow clears this).
             if not pendingShow[frame] then
                 pendingShow[frame] = true
@@ -661,15 +755,15 @@ local function ShowWindow(window)
         return
     end
     if visuallyHidden[window] then
-        -- Still technically shown, just invisible: bringing it
-        -- back needs no protected call, even in combat.
+        -- Still technically shown, just invisible: bring it
+        -- straight back, even in combat.
         RestoreVisual(window)
         return
     end
     if window:IsShown() then return end
     if InCombatLockdown() then
-        -- A hidden secure-parent window cannot be shown in
-        -- combat at all; queue it, cancellable via HideWindow.
+        -- Queue the show for combat end, cancellable via
+        -- HideWindow (banking does not work in combat anyway).
         if not pendingShow[window] then
             pendingShow[window] = true
             deferredActions[#deferredActions + 1] = function()
@@ -708,9 +802,9 @@ local function HideWindow(window)
             return
         end
         if InCombatLockdown() then
-            -- Real Hide() is protected in combat: visual alpha
-            -- hide until combat ends, when the
-            -- loader really hides it.
+            -- Visual alpha hide until combat ends, when the
+            -- loader really hides it; reopening meanwhile is
+            -- instant.
             if not visuallyHidden[frame] then
                 VisualHide(frame)
             end
@@ -770,7 +864,8 @@ local function ApplyCombatOpenMode()
     bagsNeedsReshow = false
     if GetDB().useDefault then
         -- Default-bags mode owns the frame state (really
-        -- hidden); just keep Esc off.
+        -- hidden); just keep Esc off and overlays inert.
+        SyncSecureOverlays(frame)
         return
     end
     bagsFrameHidden = false
@@ -1102,16 +1197,24 @@ end
 local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     button.bag = bag
     button.slot = slot
-    -- secure right-click use: type2/bag/slot attributes, except
-    -- while a merchant/bank/mail/trade/auction/guild-bank context
-    -- is open, where type2 stays nil so right-click performs the
+    -- Secure right-click use lives on the UIParent overlay:
+    -- type2/bag/slot attributes, except while a merchant/
+    -- bank/mail/trade/auction/guild-bank context is open,
+    -- where type2 stays nil so right-click performs the
     -- context action in PreClick instead of equipping/using.
-    -- Refresh() is deferred in combat, so this never runs under
-    -- combat lockdown; the guard is belt and braces.
-    if not InCombatLockdown() then
-        button:SetAttribute("type2", RightClickType2())
-        button:SetAttribute("bag", bag)
-        button:SetAttribute("slot", slot)
+    -- Refresh() is deferred in combat, so this never runs
+    -- under combat lockdown; the guard is belt and braces.
+    -- The overlay also mirrors bag/slot/link as plain fields
+    -- for its handlers (kept in step below).
+    local overlay = button.secureOverlay
+    if overlay then
+        overlay.bag = bag
+        overlay.slot = slot
+        if not InCombatLockdown() then
+            overlay:SetAttribute("type2", RightClickType2())
+            overlay:SetAttribute("bag", bag)
+            overlay:SetAttribute("slot", slot)
+        end
     end
 
     local texture, count, locked, quality = GetContainerItemInfo(bag, slot)
@@ -1156,8 +1259,9 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
                 button.cooldown:Show()
             end
         elseif visualOnly then
-            -- cooldown is a frame inside a secure button; toggling
-            -- its visibility in combat can be protected, alpha is not
+            -- cooldown visibility is toggled by alpha in the
+            -- visual-only combat refresh, like the other
+            -- visuals, so nothing structural changes mid-fight
             button.cooldown:SetAlpha(0)
         else
             button.cooldown:Hide()
@@ -1191,6 +1295,9 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     end
 
     button.link = link
+    if overlay then
+        overlay.link = link
+    end
     if not visualOnly then
         button:Show()
     end
@@ -1212,7 +1319,12 @@ end
 -- combat, attribute update deferred), do nothing here so the
 -- click is not performed twice; the secure handler runs alone.
 local function ButtonPreClick(self, mouseButton)
-    if not SlotWindowIsOpen(self) then return end
+    -- self is the secure overlay when it has mouse, or the
+    -- plain slot underneath when the overlay is still
+    -- mouse-disabled (opened/moved in combat, re-sync pending
+    -- at combat end). Slot data lives on the plain button.
+    local plain = self.plainButton or self
+    if not SlotWindowIsOpen(plain) then return end
     if mouseButton == "RightButton" and not InCombatLockdown() then
         -- Self-heal a stuck context (missed MAIL_CLOSED /
         -- AUCTION_HOUSE_CLOSED / etc.) from the frames
@@ -1226,25 +1338,35 @@ local function ButtonPreClick(self, mouseButton)
         -- in combat the deferred ApplyRightClickMode settles
         -- it when combat ends.
         SyncRightClickContexts()
-        if self.bag then
-            self:SetAttribute("bag", self.bag)
-            self:SetAttribute("slot", self.slot)
+        local overlay = plain.secureOverlay
+        if overlay then
+            if plain.bag then
+                overlay:SetAttribute("bag", plain.bag)
+                overlay:SetAttribute("slot", plain.slot)
+            end
+            overlay:SetAttribute("type2", RightClickType2())
         end
-        self:SetAttribute("type2", RightClickType2())
     end
     -- Shift+right-click is stack split (below), never item use
     -- or a context action: the secure handler is neutralised
     -- for it by the shift-type2 ATTRIBUTE_NOOP attributes set
     -- at button creation, so let it through here even when
     -- type2="item" would normally make PreClick stand aside.
+    -- Right-click with no context belongs to the secure
+    -- overlay handler. On the plain slot (overlay not yet
+    -- re-synced after opening/moving in combat) there is no
+    -- secure handler behind this click, and calling
+    -- UseContainerItem insecurely would be blocked for
+    -- protected items, so it does nothing until combat ends
+    -- and the overlay catches up.
+    local overlayType2 = plain.secureOverlay
+        and plain.secureOverlay:GetAttribute("type2")
     if mouseButton == "RightButton" and not IsShiftKeyDown()
         and (not RightClickContextActive()
-            or self:GetAttribute("type2") ~= nil) then
+            or overlayType2 ~= nil) then
         return
     end
-    local bag = self:GetAttribute("bag")
-    local slot = self:GetAttribute("slot")
-    if bag == nil then bag, slot = self.bag, self.slot end
+    local bag, slot = plain.bag, plain.slot
     if not bag then return end
 
     -- Stack split: Shift+right-click on a stack opens the
@@ -1256,10 +1378,10 @@ local function ButtonPreClick(self, mouseButton)
     local function OpenSplit()
         local _, count, locked = GetContainerItemInfo(bag, slot)
         if count and count > 1 and not locked and OpenStackSplitFrame then
-            self.SplitStack = function(_, splitCount)
+            plain.SplitStack = function(_, splitCount)
                 SplitContainerItem(bag, slot, splitCount)
             end
-            OpenStackSplitFrame(count, self, "BOTTOMLEFT", "TOPLEFT")
+            OpenStackSplitFrame(count, plain, "BOTTOMLEFT", "TOPLEFT")
             -- The bags/bank windows are BACKGROUND-strata frames
             -- (below Healium/unit frames), so the split dialog
             -- would already open above them. Raise the dialog
@@ -1281,7 +1403,7 @@ local function ButtonPreClick(self, mouseButton)
         return false
     end
 
-    if IsShiftKeyDown() and self.link then
+    if IsShiftKeyDown() and plain.link then
         if mouseButton == "RightButton" then
             -- Shift+right-click divides the stack. A single
             -- item does nothing (never use/sell/attach it).
@@ -1293,7 +1415,7 @@ local function ButtonPreClick(self, mouseButton)
         -- into the auction search box on the Browse tab.
         local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
         if editBox then
-            ChatEdit_InsertLink(self.link)
+            ChatEdit_InsertLink(plain.link)
             return
         end
         -- Shift-click with the auction Browse tab open fills the
@@ -1305,7 +1427,7 @@ local function ButtonPreClick(self, mouseButton)
         if browseName and AuctionFrame and AuctionFrame:IsShown()
             and (not AuctionFrameBrowse
                 or AuctionFrameBrowse:IsShown()) then
-            local itemName = GetItemInfo(self.link)
+            local itemName = GetItemInfo(plain.link)
             if itemName then
                 browseName:SetText(itemName)
                 if browseName.SetFocus then
@@ -1326,8 +1448,8 @@ local function ButtonPreClick(self, mouseButton)
         return
     end
 
-    if IsControlKeyDown() and self.link then
-        DressUpItemLink(self.link)
+    if IsControlKeyDown() and plain.link then
+        DressUpItemLink(plain.link)
         return
     end
 
@@ -1411,31 +1533,48 @@ local function ButtonPreClick(self, mouseButton)
 end
 
 local function ButtonOnEnter(self)
-    if not SlotWindowIsOpen(self) then
-        if hoveredButton == self then hoveredButton = nil end
+    local plain = self.plainButton or self
+    -- A stale overlay (window moved in combat, re-sync
+    -- pending) sits invisibly at the old slot position;
+    -- hovering it must not pop the tooltip up there. The
+    -- plain slot at the new position hovers normally.
+    if self.plainButton and overlaysStale[plain.bfWindow] then
+        if hoveredButton == plain then hoveredButton = nil end
         GameTooltip:Hide()
         UpdateHoverCursor()
         return
     end
-    hoveredButton = self
+    if not SlotWindowIsOpen(plain) then
+        if hoveredButton == plain then hoveredButton = nil end
+        GameTooltip:Hide()
+        UpdateHoverCursor()
+        return
+    end
+    hoveredButton = plain
     -- Same self-heal as PreClick, one hover earlier, so the
     -- context cursor and type2 are already right by the click.
     if not InCombatLockdown() then
         SyncRightClickContexts()
     end
     UpdateHoverCursor()
-    if not self.bag then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetBagItem(self.bag, self.slot)
-    AddQuantityTooltipLines(self.bag, self.slot)
+    if not plain.bag then return end
+    -- Anchor to the plain slot, which is always at the
+    -- window's current position, even when the secure
+    -- overlay has not caught up after a move in combat.
+    GameTooltip:SetOwner(plain, "ANCHOR_RIGHT")
+    GameTooltip:SetBagItem(plain.bag, plain.slot)
+    AddQuantityTooltipLines(plain.bag, plain.slot)
     GameTooltip:Show()
-    ShowCompareTooltips(self)
+    ShowCompareTooltips(plain)
 end
 
+-- Create one slot: a plain visual button inside the window
+-- plus its secure UIParent overlay. Only ever called from
+-- LayoutGrid during an out-of-combat refresh, so creating
+-- and configuring the secure overlay here is safe.
 local function CreateSlotButton(parent, store, index)
     local name = parent:GetName() .. "Slot" .. index
-    local button = CreateFrame("Button", name, parent,
-        "SecureActionButtonTemplate")
+    local button = CreateFrame("Button", name, parent)
     -- parent is the scroll child; its parent is the scroll
     -- frame, whose parent is the window.
     button.bfWindow = parent:GetParent()
@@ -1453,21 +1592,16 @@ local function CreateSlotButton(parent, store, index)
     button:SetBackdropBorderColor(0.34, 0.27, 0.17, 1)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
-    local hitInset = WindowIsOpen(button.bfWindow) and 0 or 1000
-    button:SetHitRectInsets(hitInset, hitInset, hitInset, hitInset)
-    button:SetAttribute("type1", nil)
-    button:SetAttribute("type2", RightClickType2())
-    -- Shift+right-click splits the stack in PreClick, so the
-    -- secure handler must not also use the item: modified
-    -- attributes win over type2, and ATTRIBUTE_NOOP excludes
-    -- the action entirely (also in combat, where type2
-    -- cannot be cleared). Cover every Shift combination.
-    local noop = ATTRIBUTE_NOOP or ""
-    button:SetAttribute("shift-type2", noop)
-    button:SetAttribute("alt-shift-type2", noop)
-    button:SetAttribute("ctrl-shift-type2", noop)
-    button:SetAttribute("alt-ctrl-shift-type2", noop)
-    -- do not override OnClick: it belongs to the secure template
+    -- Mouse/hit rect are applied by SyncSecureOverlays after
+    -- layout; start inert so a closed window never eats a
+    -- click through a fresh slot.
+    button:EnableMouse(false)
+    button:SetHitRectInsets(1000, 1000, 1000, 1000)
+    local highlight = button:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints(button)
+    highlight:SetTexture(
+        "Interface\\Buttons\\ButtonHilight-Square")
+    highlight:SetBlendMode("ADD")
     button:SetScript("PreClick", ButtonPreClick)
     button:SetScript("OnDragStart", function(self)
         if self.bag and SlotWindowIsOpen(self) then
@@ -1502,6 +1636,74 @@ local function CreateSlotButton(parent, store, index)
     button.quest:SetText("!")
     button.quest:SetTextColor(1, 0.82, 0)
     button.quest:Hide()
+
+    -- Secure overlay, parented to UIParent (not the window)
+    -- and deliberately NOT anchored to the plain slot: an
+    -- anchor into the window would make moving/showing the
+    -- window in combat move a secure frame, which is blocked
+    -- ("Interface action failed because of an AddOn"). Its
+    -- position over the slot is synced out of combat only,
+    -- by SyncSecureOverlays. It is always shown and only
+    -- faded in/out with the window. BACKGROUND strata like
+    -- the window, at a level above the plain slots but still
+    -- below Healium's LOW strata, so Healium always wins the
+    -- click where they overlap -- including over a stale
+    -- overlay left at the old position by a move in combat.
+    -- Bank overlays sit above bag overlays, matching the
+    -- bank window opening next to (and over) the bags.
+    local overlay = CreateFrame("Button", name .. "Secure",
+        UIParent, "SecureActionButtonTemplate")
+    overlay.bfWindow = button.bfWindow
+    overlay.plainButton = button
+    button.secureOverlay = overlay
+    overlay:SetWidth(SLOT_SIZE)
+    overlay:SetHeight(SLOT_SIZE)
+    overlay:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+    overlay:SetFrameStrata("BACKGROUND")
+    overlay:SetFrameLevel(button.bfWindow == bankFrame
+        and 110 or 100)
+    overlay:SetAlpha(0)
+    overlay:EnableMouse(false)
+    overlay:SetHitRectInsets(1000, 1000, 1000, 1000)
+    overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    overlay:RegisterForDrag("LeftButton")
+    overlay:SetAttribute("type1", nil)
+    overlay:SetAttribute("type2", RightClickType2())
+    -- Shift+right-click splits the stack in PreClick, so the
+    -- secure handler must not also use the item: modified
+    -- attributes win over type2, and ATTRIBUTE_NOOP excludes
+    -- the action entirely (also in combat, where type2
+    -- cannot be cleared). Cover every Shift combination.
+    local noop = ATTRIBUTE_NOOP or ""
+    overlay:SetAttribute("shift-type2", noop)
+    overlay:SetAttribute("alt-shift-type2", noop)
+    overlay:SetAttribute("ctrl-shift-type2", noop)
+    overlay:SetAttribute("alt-ctrl-shift-type2", noop)
+    local overlayHighlight = overlay:CreateTexture(nil,
+        "HIGHLIGHT")
+    overlayHighlight:SetAllPoints(overlay)
+    overlayHighlight:SetTexture(
+        "Interface\\Buttons\\ButtonHilight-Square")
+    overlayHighlight:SetBlendMode("ADD")
+    -- Do not override OnClick: it belongs to the secure
+    -- template (right-click item use). Left-click handling
+    -- runs in PreClick; hover/drag share the plain slot
+    -- handlers, which normalize back to the plain button.
+    overlay:SetScript("PreClick", ButtonPreClick)
+    overlay:SetScript("OnDragStart", function(self)
+        local plain = self.plainButton
+        if plain.bag and SlotWindowIsOpen(plain) then
+            PickupContainerItem(plain.bag, plain.slot)
+        end
+    end)
+    overlay:SetScript("OnReceiveDrag", function(self)
+        local plain = self.plainButton
+        if plain.bag and SlotWindowIsOpen(plain) then
+            PickupContainerItem(plain.bag, plain.slot)
+        end
+    end)
+    overlay:SetScript("OnEnter", ButtonOnEnter)
+    overlay:SetScript("OnLeave", ButtonOnLeave)
 
     store[index] = button
     return button
@@ -1568,8 +1770,9 @@ local function LayoutGrid(window, store, slots, text,
         scroll:SetVerticalScroll(maxScroll)
     end
 
-    -- Place slot buttons (pooled; secure attributes are set by
-    -- UpdateButton, refresh never runs in combat).
+    -- Place plain slot buttons (pooled; secure overlay
+    -- attributes are set by UpdateButton, refresh never runs
+    -- in combat).
     for index, entry in ipairs(slots) do
         local button = store[index]
             or CreateSlotButton(child, store, index)
@@ -1584,13 +1787,17 @@ local function LayoutGrid(window, store, slots, text,
     for i = #slots + 1, #store do
         store[i]:Hide()
     end
+    -- Seat the secure overlays over the plain slots (and
+    -- switch off pooled extras). Layout only runs out of
+    -- combat, so position/mouse sync is allowed here.
+    SyncSecureOverlays(window)
     return width, height
 end
 
 local function Refresh()
     if InCombatLockdown() then
-        -- Structural refresh (layout, attributes, show/hide of
-        -- secure buttons) is protected in combat and is deferred;
+        -- Structural refresh (layout, overlay attributes and
+        -- positions) cannot be applied in combat and is deferred;
         -- only safe visuals (icon, count, border, cooldown, dim)
         -- update now, so looting/cooldowns still show correctly.
         pendingRefresh = true
@@ -1848,15 +2055,12 @@ end
 local function StopSort(msg)
     if not sortState then return end
     sortState = nil
-    -- Enable() on buttons anchored to a secure-parent window can
-    -- be protected in combat (sort stops when combat starts), so
-    -- re-enabling is deferred until combat ends.
-    DeferOrRun(function()
-        if sortButton then sortButton:Enable() end
-        if bankSortButton then bankSortButton:Enable() end
-        if junkButton then junkButton:Enable() end
-        if buySlotButton then buySlotButton:Enable() end
-    end)
+    -- Footer buttons are plain frames now, so re-enabling
+    -- them is safe even when the sort stops at combat start.
+    if sortButton then sortButton:Enable() end
+    if bankSortButton then bankSortButton:Enable() end
+    if junkButton then junkButton:Enable() end
+    if buySlotButton then buySlotButton:Enable() end
     if msg then Print(msg) end
 end
 
@@ -2392,183 +2596,51 @@ local function CreateFilterButtons(parent, filter, onChanged)
 end
 
 
--- Dragging a window. Out of combat the window itself moves
--- (StartMoving). In combat it cannot: the secure slot
--- buttons make the window (and the scroll frame) a
--- protected parent, and the client refuses to move, show,
--- hide or re-anchor protected frames under lockdown --
--- calling StartMoving there is the "Interface action
--- failed because of an AddOn" error, so the old code simply
--- ignored drags in combat and the window could not be moved
--- at all mid-fight. Instead, a plain ghost outline (no
--- secure children, parented to UIParent, mouse disabled so
--- it never blocks Healium or anything else) follows the
--- mouse, and on drop the real move is queued through
--- DeferOrRun: the window jumps to the dropped spot and
--- saves its position the moment combat ends (immediately
--- if combat already ended while dragging). The ghost is
--- sized and scaled like the window and clamped to screen,
--- so the outline is exactly where the window will land.
---
--- The ghost is positioned manually from GetCursorPosition
--- on every OnUpdate, NOT with StartMoving: the 1.4.23 ghost
--- had EnableMouse(false) (so it could not block Healium)
--- and StartMoving on a mouse-disabled frame that never
--- received the mouse-down does not track the cursor in
--- 3.3.5 -- the outline just sat where it spawned and the
--- window "did not move". The drag also starts on
+-- Dragging a window. The window is a plain frame (the
+-- secure slot buttons are UIParent overlays, not children),
+-- so it moves directly with StartMoving in or out of
+-- combat, like Healium's frames -- no ghost outline and no
+-- waiting for combat to end. The drag starts on
 -- OnMouseDown (see CreateDragHandle), not only on
--- OnDragStart, so it does not depend on the client's drag
--- threshold/recognition either; OnDragStart remains as a
--- fallback for drags starting on the window/scroll frame,
--- and the guards below make the duplicate events harmless.
-local dragGhost
-local dragGhostWindow
-local dragGhostSave
+-- OnDragStart, so it tracks from the first pixel and does
+-- not depend on the client's drag threshold/recognition;
+-- OnDragStart remains as a fallback for drags starting on
+-- the window/scroll frame, and the guards below make the
+-- duplicate events harmless. On drop the position saves
+-- immediately; out of combat the secure overlays re-seat
+-- over the slots at once, in combat the window is marked
+-- overlaysStale (overlays faded at the old positions,
+-- below Healium) and they catch up on PLAYER_REGEN_ENABLED.
+-- dragDirectSave lets the loader finish a drag whose
+-- mouse-up was lost (window closed mid-drag, handle mouse
+-- disabled) instead of leaving the window stuck to the
+-- cursor.
 local dragDirectWindow
-local dragStartCursorX, dragStartCursorY
-local dragStartLeft, dragStartBottom
-local dragGhostLeft, dragGhostBottom
-
-local function UpdateGhostDragPosition()
-    if not dragGhostWindow or not dragGhost then return end
-    local cursorX, cursorY = GetCursorPosition()
-    local ghostScale = dragGhost:GetEffectiveScale()
-    if not cursorX or not ghostScale or ghostScale == 0 then
-        return
-    end
-    -- Cursor deltas are in screen pixels; dividing by the
-    -- ghost's effective scale converts them to the offset
-    -- units SetPoint expects for the ghost (and, since the
-    -- ghost copies the window's scale, for the window too).
-    local left = dragStartLeft
-        + (cursorX - dragStartCursorX) / ghostScale
-    local bottom = dragStartBottom
-        + (cursorY - dragStartCursorY) / ghostScale
-    -- Clamp the whole outline to the screen.
-    local maxLeft = UIParent:GetWidth()
-        * UIParent:GetEffectiveScale() / ghostScale
-        - dragGhost:GetWidth()
-    local maxBottom = UIParent:GetHeight()
-        * UIParent:GetEffectiveScale() / ghostScale
-        - dragGhost:GetHeight()
-    left = math.max(0, math.min(math.max(0, maxLeft), left))
-    bottom = math.max(0, math.min(math.max(0, maxBottom), bottom))
-    dragGhostLeft, dragGhostBottom = left, bottom
-    dragGhost:ClearAllPoints()
-    dragGhost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
-        left, bottom)
-end
-
-local function FinishGhostDrag()
-    if not dragGhostWindow then return end
-    -- Capture the release point even if OnMouseUp/OnDragStop
-    -- beat the next OnUpdate tick.
-    UpdateGhostDragPosition()
-    local window, save = dragGhostWindow, dragGhostSave
-    local left, bottom = dragGhostLeft, dragGhostBottom
-    dragGhostWindow, dragGhostSave = nil, nil
-    dragGhost:Hide()
-    if not left or not bottom then return end
-    DeferOrRun(function()
-        window:ClearAllPoints()
-        window:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
-            left, bottom)
-        if save then save() end
-    end)
-    if InCombatLockdown() then
-        Print("window will move there when combat ends.")
-    end
-end
+local dragDirectSave
 
 local function StartWindowDrag(window, save)
     if not WindowIsOpen(window) then return end
-    if dragGhostWindow == window then return end
-    if not InCombatLockdown() then
-        if dragDirectWindow == window then return end
-        dragDirectWindow = window
-        window:StartMoving()
-        return
-    end
-    if dragGhostWindow then FinishGhostDrag() end
-    if not dragGhost then
-        dragGhost = CreateFrame("Frame", nil, UIParent)
-        dragGhost:SetFrameStrata("MEDIUM")
-        dragGhost:SetFrameLevel(50)
-        dragGhost:SetMovable(true)
-        dragGhost:SetClampedToScreen(true)
-        dragGhost:EnableMouse(false)
-        dragGhost:SetBackdrop({
-            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = true, tileSize = 16, edgeSize = 16,
-            insets = { left = 4, right = 4, top = 4, bottom = 4 },
-        })
-        dragGhost:SetBackdropColor(0.05, 0.035, 0.025, 0.45)
-        dragGhost:SetBackdropBorderColor(1, 0.82, 0.25, 1)
-        local label = dragGhost:CreateFontString(nil, "OVERLAY",
-            "GameFontNormal")
-        label:SetPoint("TOP", 0, -12)
-        label:SetTextColor(1, 0.82, 0.25)
-        label:SetText("Release to move here when combat ends")
-        -- Manual cursor tracking (see the note above), and
-        -- finish as soon as the button is actually released:
-        -- if the window is closed mid-drag its drag handle
-        -- loses mouse and OnMouseUp/OnDragStop may never
-        -- fire, so this also keeps the ghost from sticking
-        -- to the cursor.
-        dragGhost:SetScript("OnUpdate", function()
-            if not dragGhostWindow then return end
-            if not IsMouseButtonDown("LeftButton") then
-                FinishGhostDrag()
-            else
-                UpdateGhostDragPosition()
-            end
-        end)
-        dragGhost:Hide()
-    end
-    dragGhostWindow, dragGhostSave = window, save
-    dragGhost:SetScale(window:GetScale())
-    dragGhost:SetWidth(window:GetWidth())
-    dragGhost:SetHeight(window:GetHeight())
-    dragStartLeft = window:GetLeft() or 0
-    dragStartBottom = window:GetBottom() or 0
-    dragGhostLeft, dragGhostBottom = dragStartLeft, dragStartBottom
-    dragStartCursorX, dragStartCursorY = GetCursorPosition()
-    dragGhost:ClearAllPoints()
-    dragGhost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
-        dragStartLeft, dragStartBottom)
-    dragGhost:Show()
-    UpdateGhostDragPosition()
+    if dragDirectWindow == window then return end
+    dragDirectWindow, dragDirectSave = window, save
+    window:StartMoving()
 end
 
 local function StopWindowDrag(window, save)
-    if dragGhostWindow == window then
-        FinishGhostDrag()
-        return
+    if dragDirectWindow ~= window then return end
+    dragDirectWindow, dragDirectSave = nil, nil
+    window:StopMovingOrSizing()
+    if save then save() end
+    if InCombatLockdown() then
+        overlaysStale[window] = true
     end
-    if dragDirectWindow == window then
-        dragDirectWindow = nil
-    end
-    -- Direct (out-of-combat) drag. Combat may have started
-    -- mid-drag; StopMovingOrSizing on a protected parent is
-    -- then deferred like before, and the window follows the
-    -- mouse until combat ends in that rare case.
-    DeferOrRun(function()
-        window:StopMovingOrSizing()
-        if save then save() end
-    end)
+    SyncSecureOverlays(window)
 end
 
--- Plain drag handle over the title bar. Needed in combat:
--- opening the bags there leaves the window/scroll mouse
--- state deferred off until combat ends (see
--- SetWindowMouseState), so drags starting on the window
--- frame itself never fire; this insecure child is a
--- registered mouse control, so its mouse toggles with the
--- open state immediately, in or out of combat, and a
--- closed alpha-0 window still eats no clicks. It stops
--- short of the close button so that stays clickable.
+-- Plain drag handle over the title bar. It is a registered
+-- mouse control, so its mouse toggles with the open state
+-- immediately, in or out of combat, and a closed alpha-0
+-- window still eats no clicks. It stops short of the close
+-- button so that stays clickable.
 --
 -- The handle itself sits in the MEDIUM strata (the window
 -- is BACKGROUND, below Healium): if Healium or another
@@ -2591,7 +2663,7 @@ local function CreateDragHandle(window, save)
     handle:RegisterForDrag("LeftButton")
     RegisterMouseControl(window, handle)
     window.bfDragHandle = handle
-    -- Start on mouse-down, not only OnDragStart: the ghost
+    -- Start on mouse-down, not only OnDragStart: the window
     -- then tracks from the first pixel of movement and does
     -- not depend on drag recognition. OnDragStart/Stop stay
     -- as fallbacks; Start/StopWindowDrag ignore duplicates.
@@ -2614,10 +2686,11 @@ local function CreateDragHandle(window, save)
     return handle
 end
 
--- Scrollable grid area inside a window. Slot buttons live in the
--- scroll child; scrolling is mouse wheel or
--- the template scrollbar. Scrolling is blocked in combat (secure
--- buttons inside must not be repositioned under lockdown).
+-- Scrollable grid area inside a window. Plain slot buttons
+-- live in the scroll child; scrolling is mouse wheel or the
+-- template scrollbar. Scrolling is blocked in combat: the
+-- plain slots would slide away from their secure overlays,
+-- whose positions cannot be re-synced under lockdown.
 local function CreateScrollArea(window, onDragStop)
     local scroll = CreateFrame("ScrollFrame", window:GetName() .. "Scroll",
         window, "UIPanelScrollFrameTemplate")
@@ -2632,10 +2705,11 @@ local function CreateScrollArea(window, onDragStop)
     child:EnableMouse(false)
     scroll:SetScrollChild(child)
     scroll:EnableMouseWheel(true)
-    -- The template scrollbar would SetVerticalScroll on drag/click,
-    -- moving the secure slot buttons inside: protected in combat.
-    -- Guard its OnValueChanged (thumb drag and arrow buttons both
-    -- go through it) and only scroll out of combat.
+    -- The template scrollbar would SetVerticalScroll on
+    -- drag/click, sliding the plain slots away from their
+    -- secure overlays. Guard its OnValueChanged (thumb drag
+    -- and arrow buttons both go through it) and only scroll
+    -- out of combat, re-seating the overlays afterwards.
     local scrollBar = _G[scroll:GetName() .. "ScrollBar"]
     if scrollBar then
         RegisterMouseControl(window, scrollBar)
@@ -2657,6 +2731,7 @@ local function CreateScrollArea(window, onDragStop)
                 return
             end
             scroll:SetVerticalScroll(value)
+            SyncSecureOverlays(window)
         end)
     end
     scroll:SetScript("OnMouseWheel", function(self, delta)
@@ -2668,6 +2743,7 @@ local function CreateScrollArea(window, onDragStop)
         local value = self:GetVerticalScroll() - delta * (SLOT_SIZE + SLOT_GAP)
         value = math.max(0, math.min(maxScroll, value))
         self:SetVerticalScroll(value)
+        SyncSecureOverlays(window)
     end)
     -- Dragging from empty grid space moves the window.
     scroll:RegisterForDrag("LeftButton")
@@ -2689,18 +2765,16 @@ end
 -- above them on every click and stayed in front, covering
 -- Healium's health bars and spell buttons and eating the
 -- clicks meant for them -- worst while closed at alpha 0 in
--- combat-open mode during combat, when the mouse/hit-rect
--- toggles that free the closed window are protected and
--- deferred until combat ends. BACKGROUND is below LOW at
+-- combat-open mode during combat. BACKGROUND is below LOW at
 -- any frame level, so Healium now always renders and clicks
 -- above the bags/bank, open or closed, in or out of combat.
 -- Tradeoff: where the bags overlap other LOW/MEDIUM UI
 -- (action bars, chat, character/merchant panels) that UI
 -- draws above the bags instead of the other way round;
--- drag the bags clear of it. Set once at creation, out of
--- combat, before any child (secure slot buttons included)
--- exists, so no protected strata/level change is ever made
--- under lockdown and children inherit the low strata.
+-- drag the bags clear of it. Set once at creation, before
+-- any child exists, so children inherit the low strata; the
+-- secure overlays match it (BACKGROUND, level 100/110) for
+-- the same reason.
 local function ApplyWindowLayering(window)
     window:SetFrameStrata("BACKGROUND")
     window:SetFrameLevel(1)
@@ -2805,22 +2879,29 @@ local function CreateMainFrame()
     end)
     ApplyWindowSkin(frame)
     frame:SetScript("OnUpdate", OnUpdate)
-    frame:SetScript("OnShow", Refresh)
+    frame:SetScript("OnShow", function()
+        Refresh()
+        SyncSecureOverlays(frame)
+    end)
     frame:SetScript("OnHide", function()
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
         end
         if bagsIntentionalHide then
             bagsIntentionalHide = false
+            SyncSecureOverlays(frame)
             return
         end
-        if bagsFrameHidden then return end
+        if bagsFrameHidden then
+            SyncSecureOverlays(frame)
+            return
+        end
         -- Esc (default mode, via UISpecialFrames) or an external
         -- hide: treat as closed. Reset any visual-hide state so
         -- the next open is normal, and in combat-open mode let
         -- the loader restore the always-shown frame (alpha 0)
-        -- out of combat, since Show() is protected under
-        -- lockdown. In default mode it simply stays hidden.
+        -- out of combat, when grid and overlays fully re-sync.
+        -- In default mode it simply stays hidden.
         bagsOpen = false
         pendingShow[frame] = nil
         if searchBox then searchBox:ClearFocus() end
@@ -2828,6 +2909,7 @@ local function CreateMainFrame()
         if CombatOpenEnabled() and not GetDB().useDefault then
             bagsNeedsReshow = true
         end
+        SyncSecureOverlays(frame)
     end)
     -- Esc closes Bags in default mode only; see
     -- SetBagsEscEnabled. ApplyCombatOpenMode maintains the
@@ -2990,8 +3072,12 @@ local function CreateBankFrame()
     end)
     ApplyWindowSkin(bankFrame)
     bankFrame:SetScript("OnUpdate", OnUpdate)
-    bankFrame:SetScript("OnShow", RefreshBank)
+    bankFrame:SetScript("OnShow", function()
+        RefreshBank()
+        SyncSecureOverlays(bankFrame)
+    end)
     bankFrame:SetScript("OnHide", function()
+        SyncSecureOverlays(bankFrame)
         if visuallyHidden[bankFrame] then RestoreVisual(bankFrame) end
         pendingShow[bankFrame] = nil
         if sortState and sortState.kind == "bank" then
@@ -3005,8 +3091,9 @@ local function CreateBankFrame()
         end
     end)
     bankFrame:Hide()
-    -- Bank really hides; a visual hide in combat shrinks
-    -- slot hit rects when combat ends (see SetSlotHitRects).
+    -- Bank really hides; a visual hide in combat fades its
+    -- secure overlays, whose mouse state settles at combat
+    -- end (see SyncSecureOverlays).
     table.insert(UISpecialFrames, "BagForeverBankFrame")
 
     CreateTitleBar(bankFrame, "Bank",
@@ -3188,9 +3275,15 @@ end
 
 local loader = CreateFrame("Frame")
 -- Combat-open mode only: restore the always-shown Bags frame
--- after an external hide, once out of combat (Show() is
--- protected under lockdown). Default mode never reshows.
+-- after an external hide, once out of combat (when grid and
+-- overlays fully re-sync). Default mode never reshows. Also
+-- finish a window drag whose mouse-up was lost (window
+-- closed mid-drag) so it cannot stick to the cursor.
 loader:SetScript("OnUpdate", function()
+    if dragDirectWindow
+        and not IsMouseButtonDown("LeftButton") then
+        StopWindowDrag(dragDirectWindow, dragDirectSave)
+    end
     if bagsNeedsReshow and frame and not bagsFrameHidden
         and CombatOpenEnabled() and not GetDB().useDefault
         and not InCombatLockdown() and not frame:IsShown() then
@@ -3289,6 +3382,7 @@ loader:SetScript("OnEvent", function(_, event, ...)
     end
     if event == "PLAYER_ENTERING_WORLD" then
         SyncRightClickContexts()
+        SyncSecureOverlays()
         BroadcastVersion()
         return
     end
@@ -3340,6 +3434,10 @@ loader:SetScript("OnEvent", function(_, event, ...)
             pendingBankRefresh = false
             RefreshBank()
         end
+        -- Re-seat secure overlays after any move/scale/open/
+        -- close during combat, even for windows that did not
+        -- need a structural refresh.
+        SyncSecureOverlays()
         return
     end
     if addonName ~= ADDON_NAME then return end
@@ -3368,13 +3466,18 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         local db = GetDB()
         db.point, db.relativePoint, db.x, db.y, db.scale = nil, nil, nil, nil, nil
         db.bankPoint, db.bankX, db.bankY = nil, nil, nil
-        DeferOrRun(function()
-            frame:SetScale(1)
-            bankFrame:SetScale(1)
-            RestorePosition()
-            RestoreBankPosition()
-            SyncBagsWindow()
-        end)
+        -- Plain windows: reset applies immediately, even in
+        -- combat; secure overlays re-seat at combat end.
+        frame:SetScale(1)
+        bankFrame:SetScale(1)
+        RestorePosition()
+        RestoreBankPosition()
+        if InCombatLockdown() then
+            overlaysStale[frame] = true
+            overlaysStale[bankFrame] = true
+        end
+        SyncBagsWindow()
+        SyncSecureOverlays()
         Print("Position reset.")
     elseif msg == "default" then
         local db = GetDB()
@@ -3384,10 +3487,10 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             SetBagsEscEnabled(false)
             HideWindow(frame)
             -- Really hide the frame in default-bags mode so
-            -- nothing invisible blocks clicks; Hide() is
-            -- protected in combat, so defer it there (alpha 0,
-            -- until
-            -- combat ends).
+            -- nothing invisible blocks clicks; in combat the
+            -- real hide is deferred so the mode/overlay state
+            -- settles together at combat end (alpha 0 until
+            -- then, overlays faded below Healium).
             DeferOrRun(function()
                 if GetDB().useDefault then
                     bagsFrameHidden = true
@@ -3425,11 +3528,16 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         local value = tonumber(msg:match("^scale%s+([%d%.]+)"))
         if value and value >= 0.5 and value <= 2 then
             GetDB().scale = value
-            DeferOrRun(function()
-                frame:SetScale(value)
-                bankFrame:SetScale(value)
-                SyncBagsWindow()
-            end)
+            -- Plain windows scale immediately, even in combat;
+            -- secure overlays re-seat at combat end.
+            frame:SetScale(value)
+            bankFrame:SetScale(value)
+            if InCombatLockdown() then
+                overlaysStale[frame] = true
+                overlaysStale[bankFrame] = true
+            end
+            SyncBagsWindow()
+            SyncSecureOverlays()
             Print("Scale: " .. value)
         else
             Print("Usage: /bagforever scale 0.5-2 (ex.: /bagforever scale 1.2)")
@@ -3459,7 +3567,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         for name, active in pairs(rightClickContext) do
             if active then contexts[#contexts + 1] = name end
         end
-        local sample = buttons[1]
+        local sample = buttons[1] and buttons[1].secureOverlay
         Print("debug v" .. VERSION
             .. " combatOpen=" .. tostring(CombatOpenEnabled())
             .. " bagsOpen=" .. tostring(bagsOpen)
@@ -3487,8 +3595,16 @@ SlashCmdList["BAGFOREVER"] = function(msg)
                 and frame.bfDragHandle
                 and frame.bfDragHandle.IsMouseEnabled
                 and frame.bfDragHandle:IsMouseEnabled())
-            .. " ghostDrag=" .. tostring(
-                dragGhostWindow ~= nil))
+            .. " dragging=" .. tostring(dragDirectWindow ~= nil)
+            .. " overlaysStale=" .. tostring(
+                frame and overlaysStale[frame] or false)
+            .. " overlayMouse=" .. tostring(sample
+                and sample.IsMouseEnabled
+                and sample:IsMouseEnabled())
+            .. " overlayAlpha=" .. tostring(
+                sample and sample:GetAlpha())
+            .. " overlayStrata=" .. tostring(
+                sample and sample:GetFrameStrata()))
     elseif msg == "combatopen" then
         local db = GetDB()
         db.combatOpen = not db.combatOpen

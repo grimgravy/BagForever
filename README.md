@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.24
+Version: 1.5.0
 
 ## Install
 
@@ -90,20 +90,23 @@ Version: 1.4.24
   closing the window stops the sort.
 - Draggable windows; positions and scale are remembered per account
   (`BagForeverDB` SavedVariables). Dragging by the title bar (or
-  empty grid space) also works during combat: the secure slot
-  buttons make the window a protected parent that the client
-  will not move under combat lockdown, so in combat you drag a
-  gold ghost outline instead (it follows the mouse from the
-  title bar) and the window jumps to the
-  dropped spot — saving its position — the moment combat ends.
-  The title-bar drag strip stays clickable above Healium while
-  the bags are open, so the bags can always be dragged clear of
-  it; it stops eating clicks the moment the bags close.
+  empty grid space) moves the window itself, including during
+  combat: the windows are plain frames (the secure slot buttons
+  are separate UIParent overlays, not children of the window —
+  the same decoupling CharForever uses for its trinket slots),
+  so there is no ghost outline and no waiting for combat to
+  end; the position saves on drop. The title-bar drag strip
+  stays clickable above Healium while the bags are open, so
+  the bags can always be dragged clear of it; it stops eating
+  clicks the moment the bags close. After a move during
+  combat, the secure right-click overlays re-seat over the
+  slots when combat ends (see Notes); tooltips and left-click
+  work at the new position right away.
   By default combat-open mode
   is on: the Bags window opens instantly even during combat.
   There is no invisible click blocker over the closed bags:
-  slot hit rects shrink to nothing while closed (applied out
-  of combat), so selecting creatures and clicking Healium,
+  slot hit rects shrink to nothing while closed, so
+  selecting creatures and clicking Healium,
   Addon Control or a Lua error window behind the closed bags
   works normally. Esc does not close Bags in combat-open
   mode.
@@ -163,77 +166,79 @@ Version: 1.4.24
 - Uses only the 3.3.5 API (`GetContainerItemInfo`,
   `PickupContainerItem`, `GetNumBankSlots`, etc.); no modern
   `C_Container` calls.
-- Item slots are secure buttons (`SecureActionButtonTemplate`):
-  right-click item use runs through the secure path, so usable
-  items (pets, consumables, quest items) do not trigger the
-  "blocked from an action only available to the Blizzard UI"
-  error. While a merchant, bank, mail, trade, auction house or
-  guild bank window is open, the secure use action is switched
-  off and right-click instead performs the context action
-  (sell, deposit/withdraw, attach) via `UseContainerItem`, like
-  the default bags — those actions are not protected. Closing
-  the context window restores secure right-click use; the
-  context is also re-checked against the actual windows on
-  hover, on right-click and on opening the bags, so a missed
-  close event (e.g. after looting an auction pet from the
-  mail) cannot leave right-click stuck in context mode and
-  unable to use/learn the item. Secure
-  frames cannot be shown, hidden or reconfigured in combat,
-  which forces a choice, made with `/bagforever combatopen`:
+- Item slots are two buttons each: a plain visual button in
+  the window (icon, count, border, tooltip, left-click) and a
+  secure button (`SecureActionButtonTemplate`) as a separate
+  overlay parented to UIParent, deliberately not a child of
+  or anchored into the window. Right-click item use runs
+  through the secure overlay, so usable items (pets,
+  consumables, quest items) do not trigger the "blocked from
+  an action only available to the Blizzard UI" error, while
+  the plain window itself opens, closes, drags and scales in
+  combat like Healium's frames. While a merchant, bank, mail,
+  trade, auction house or guild bank window is open, the
+  secure use action is switched off and right-click instead
+  performs the context action (sell, deposit/withdraw,
+  attach) via `UseContainerItem`, like the default bags —
+  those actions are not protected. Closing the context window
+  restores secure right-click use; the context is also
+  re-checked against the actual windows on hover, on
+  right-click and on opening the bags, so a missed close
+  event (e.g. after looting an auction pet from the mail)
+  cannot leave right-click stuck in context mode and unable
+  to use/learn the item.
+  Secure overlays cannot be moved, shown/hidden or given
+  mouse/hit rects in combat, so they are synced over the
+  plain slots only out of combat and merely fade with the
+  window in combat. They sit in the BACKGROUND strata (below
+  Healium), like the windows. That leaves these tradeoffs:
+  opening the bags in combat after closing them out of combat
+  leaves the overlays mouse-disabled until combat ends —
+  tooltips and left-click work at once on the plain slots,
+  secure right-click use waits; closing or moving/scaling a
+  window in combat leaves the invisible overlays
+  mouse-enabled at the old slot positions until combat ends
+  (Healium still wins clicks there, but a right click exactly
+  on an old slot position could still use that item, and
+  right-click at the window's new position waits for the
+  re-sync when combat ends). Grid scrolling stays blocked in
+  combat so the plain slots cannot slide away from their
+  overlays mid-fight.
+  `/bagforever combatopen` still chooses how the Bags window
+  itself opens/closes:
   - **Clean mode (combat-open off):** the Bags window really
     shows/hides like the default bags. While closed there is
-    no invisible window on screen, so
-    selecting mobs/players, healing frames and other addons
-    (e.g. Addon Control Panel) are never blocked, and Esc
-    closes Bags. The tradeoff: pressing B during combat
-    queues the window to open when combat ends. Closing
-    during combat hides it visually at once (transparency)
-    and really hides it when combat ends. There is no click
-    blocker in that brief window, so a right click landing
-    exactly on an invisible slot could use that item
-    (insecure interactions like pickup/split/link are guarded
-    and do nothing while closed).
-  - **Default (combat-open on):** the Bags window is always shown
-    internally and opening/closing only changes its
+    no invisible window on screen, so selecting mobs/players,
+    healing frames and other addons (e.g. Addon Control
+    Panel) are never blocked, and Esc closes Bags. Opening
+    during combat waits until combat ends, when layout and
+    secure overlays can fully sync; closing during combat
+    hides it visually at once (transparency) and really hides
+    it when combat ends, so reopening in the same combat is
+    instant.
+  - **Default (combat-open on):** the Bags window is always
+    shown internally and opening/closing only changes its
     transparency, so B, the bag bar and the close button work
-    instantly in combat. There is no invisible click blocker:
-    slot hit rects shrink to nothing while closed (applied
-    out of combat), so clicks pass through to creatures,
-    Healium, Addon Control and Lua error windows behind the
-    closed bags. Because hit-rect changes on secure buttons
-    are protected in combat, opening in combat after closing
-    out of combat leaves slots unclickable until combat ends,
-    and closing in combat keeps slot hit rects (and the risk
-    that a right click exactly on an invisible slot uses the
-    item) until combat ends. Esc does not close Bags in
+    instantly in combat, with the grid already laid out.
+    There is no invisible click blocker: plain slot hit rects
+    shrink to nothing while closed, so clicks pass through to
+    creatures, Healium, Addon Control and Lua error windows
+    behind the closed bags. Esc does not close Bags in
     combat-open mode (an always-shown window in
-    UISpecialFrames would swallow every Esc press). The
-    BACKGROUND-strata layering (see Features) also covers
-    the in-combat gap: while the closed window is still
-    transparent-but-present until combat ends, Healium and
-    other LOW-strata unit frames are above it, so their
-    buttons receive the click first.
+    UISpecialFrames would swallow every Esc press).
   Toggling the mode during combat applies when combat ends.
-  Moving a window is likewise protected in combat (the secure
-  slot buttons make it a protected parent), so dragging during
-  combat moves a ghost outline (tracked manually from the
-  cursor; a mouse-disabled outline cannot use the client's
-  built-in frame moving) and the real window follows to
-  the dropped spot when combat ends; the title-bar drag handle
-  is a plain frame, so the drag can start even when the bags
-  were opened mid-combat, and it sits above Healium while the
-  bags are open so an overlap cannot trap the bags in place.
-  Either way, structural grid refresh (layout, slot
-  attributes), sorting and selling junk are deferred or
-  paused until combat ends; icons, counts, cooldowns and
-  search/filter dimming update visually in combat. Text
-  regions are hidden explicitly while the window is
-  transparent, because the coin icons embedded in the money
-  text ignore frame transparency and would otherwise stay
-  visible on screen. The Bank window really shows/hides in
-  both modes (banking does not work in combat anyway); its
-  brief visual hide in combat shrinks slot hit rects when
-  combat ends, like the Bags window.
+  Either way, structural grid refresh (layout, overlay
+  attributes/positions), sorting and selling junk are
+  deferred or paused until combat ends; icons, counts,
+  cooldowns and search/filter dimming update visually in
+  combat. Text regions are hidden explicitly while the
+  window is transparent, because the coin icons embedded in
+  the money text ignore frame transparency and would
+  otherwise stay visible on screen. The Bank window really
+  shows/hides in both modes (banking does not work in combat
+  anyway); its brief visual hide in combat fades its secure
+  overlays, whose mouse state settles at combat end, like
+  the Bags window.
 
 - The installed version is shown next to the "Bags" title.
   Addons cannot access the internet, so update notification
