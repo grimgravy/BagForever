@@ -104,6 +104,17 @@ local function RightClickContextActive()
     return false
 end
 
+-- NOTE: never write this as a Lua ternary with a nil branch:
+-- "true and nil" is nil, so the fallback always wins and the
+-- result is always "item" (that bug shipped in 1.3.1 and made
+-- right-click equip at merchants). Explicit if/else only.
+local function RightClickType2()
+    if RightClickContextActive() then
+        return nil
+    end
+    return "item"
+end
+
 -- Set type2 on every existing slot button (bags + bank) to match
 -- the current context: nil while a context window is open (so
 -- the secure handler does not equip/use), "item" otherwise.
@@ -113,7 +124,7 @@ end
 -- stale mode behind.
 local function ApplyRightClickMode()
     DeferOrRun(function()
-        local mode = RightClickContextActive() and nil or "item"
+        local mode = RightClickType2()
         for _, button in ipairs(buttons) do
             button:SetAttribute("type2", mode)
         end
@@ -484,8 +495,7 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     -- Refresh() is deferred in combat, so this never runs under
     -- combat lockdown; the guard is belt and braces.
     if not InCombatLockdown() then
-        button:SetAttribute("type2",
-            RightClickContextActive() and nil or "item")
+        button:SetAttribute("type2", RightClickType2())
         button:SetAttribute("bag", bag)
         button:SetAttribute("slot", slot)
     end
@@ -659,8 +669,7 @@ local function CreateSlotButton(parent, store, index)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
     button:SetAttribute("type1", nil)
-    button:SetAttribute("type2",
-        RightClickContextActive() and nil or "item")
+    button:SetAttribute("type2", RightClickType2())
     -- do not override OnClick: it belongs to the secure template
     button:SetScript("PreClick", ButtonPreClick)
     button:SetScript("OnDragStart", function(self)
@@ -2139,6 +2148,22 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         for key, n in pairs(counts) do
             Print("quality bag/item " .. key .. ": " .. n)
         end
+    elseif msg == "debug" then
+        local contexts = {}
+        for name, active in pairs(rightClickContext) do
+            if active then contexts[#contexts + 1] = name end
+        end
+        local sample = buttons[1]
+        Print("debug v" .. VERSION
+            .. " context=" .. (#contexts > 0
+                and table.concat(contexts, ",") or "none")
+            .. " merchantShown=" .. tostring(
+                MerchantFrame and MerchantFrame:IsShown() or false)
+            .. " type2=" .. tostring(
+                sample and sample:GetAttribute("type2"))
+            .. " type=" .. tostring(
+                sample and sample:GetAttribute("type"))
+            .. " buttons=" .. #buttons)
     elseif msg == "version" then
         Print("version " .. VERSION .. " - " .. REPO_URL)
     elseif msg == "sort" then
@@ -2149,7 +2174,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         Print("/bagforever - toggle | sort - sort bags | "
             .. "sortbank - sort bank | reset - position | "
             .. "default - default bags | scale 1.2 - size | "
-            .. "version - version and download link")
+            .. "version - version and download link | debug - diagnostics")
     else
         Toggle()
     end
