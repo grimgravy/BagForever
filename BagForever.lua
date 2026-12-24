@@ -678,6 +678,22 @@ local function ButtonPreClick(self, mouseButton)
                 SplitContainerItem(bag, slot, splitCount)
             end
             OpenStackSplitFrame(count, self, "BOTTOMLEFT", "TOPLEFT")
+            -- The bags/bank windows are toplevel HIGH-strata frames,
+            -- so clicking a slot raises them above the split dialog
+            -- (which then opens BEHIND the window). Raise the dialog
+            -- well above both windows every time it opens, and keep
+            -- it on screen for top-row items. Leaving it raised is
+            -- harmless; it only shows for stack splits.
+            if StackSplitFrame then
+                StackSplitFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+                StackSplitFrame:SetFrameLevel(100)
+                if StackSplitFrame.SetClampedToScreen then
+                    StackSplitFrame:SetClampedToScreen(true)
+                end
+                if StackSplitFrame.Raise then
+                    StackSplitFrame:Raise()
+                end
+            end
             return true
         end
         return false
