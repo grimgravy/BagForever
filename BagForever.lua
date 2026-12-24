@@ -2133,6 +2133,54 @@ local function CreateScrollArea(window, onDragStop)
     return scroll
 end
 
+
+-- WoW Forever style skin: near-black brown window with a thin
+-- dark-gold edge instead of the classic stone dialog art,
+-- a circular icon at the top-left and a centered gold title.
+local function ApplyWindowSkin(window)
+    window:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 16,
+        insets = { left = 4, right = 4, top = 4, bottom = 4 },
+    })
+    window:SetBackdropColor(0.05, 0.035, 0.025, 0.97)
+    window:SetBackdropBorderColor(0.48, 0.38, 0.19, 1)
+end
+
+local function CreateTitleBar(window, text, iconPath, withVersion)
+    -- Circular icon, top-left, like the Forever "Mochila"
+    -- header: item icon inside the minimap tracking ring.
+    local iconFrame = CreateFrame("Frame", nil, window)
+    iconFrame:SetWidth(34)
+    iconFrame:SetHeight(34)
+    iconFrame:SetPoint("TOPLEFT", 6, -3)
+    local icon = iconFrame:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", 5, -5)
+    icon:SetPoint("BOTTOMRIGHT", -5, 5)
+    icon:SetTexture(iconPath)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local ring = iconFrame:CreateTexture(nil, "OVERLAY")
+    ring:SetAllPoints(iconFrame)
+    ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    ring:SetVertexColor(0.85, 0.70, 0.35)
+
+    local title = window:CreateFontString(nil, "OVERLAY",
+        "GameFontNormalLarge")
+    title:SetPoint("TOP", window, "TOP", 0, -12)
+    title:SetJustifyH("CENTER")
+    title:SetTextColor(1, 0.82, 0.25)
+    title:SetText(text)
+
+    if withVersion then
+        local versionText = window:CreateFontString(nil, "OVERLAY",
+            "GameFontNormalSmall")
+        versionText:SetPoint("LEFT", title, "RIGHT", 6, -2)
+        versionText:SetText("|cff888888v" .. VERSION .. "|r")
+    end
+    return title
+end
+
 local function CreateMainFrame()
     combatOpenEffective = GetDB().combatOpen and true or false
     frame = CreateFrame("Frame", "BagForeverFrame", UIParent)
@@ -2154,12 +2202,7 @@ local function CreateMainFrame()
             SavePosition()
         end)
     end)
-    frame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile = true, tileSize = 32, edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
+    ApplyWindowSkin(frame)
     frame:SetScript("OnUpdate", OnUpdate)
     frame:SetScript("OnShow", Refresh)
     frame:SetScript("OnHide", function()
@@ -2189,14 +2232,8 @@ local function CreateMainFrame()
     -- SetBagsEscEnabled. ApplyCombatOpenMode maintains the
     -- UISpecialFrames entry from here on.
 
-    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", PADDING + 4, -14)
-    title:SetText("Bags")
-
-    local versionText = frame:CreateFontString(nil, "OVERLAY",
-        "GameFontNormalSmall")
-    versionText:SetPoint("LEFT", title, "RIGHT", 6, -2)
-    versionText:SetText("|cff888888v" .. VERSION .. "|r")
+    CreateTitleBar(frame, "Bags",
+        "Interface\\Icons\\INV_Misc_Bag_08", true)
 
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)
@@ -2355,12 +2392,7 @@ local function CreateBankFrame()
             SaveBankPosition()
         end)
     end)
-    bankFrame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile = true, tileSize = 32, edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
+    ApplyWindowSkin(bankFrame)
     bankFrame:SetScript("OnUpdate", OnUpdate)
     bankFrame:SetScript("OnShow", RefreshBank)
     bankFrame:SetScript("OnHide", function()
@@ -2381,9 +2413,8 @@ local function CreateBankFrame()
     -- slot hit rects when combat ends (see SetSlotHitRects).
     table.insert(UISpecialFrames, "BagForeverBankFrame")
 
-    local title = bankFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", PADDING + 4, -14)
-    title:SetText("Bank")
+    CreateTitleBar(bankFrame, "Bank",
+        "Interface\\Icons\\INV_Misc_Coin_01", false)
 
     local close = CreateFrame("Button", nil, bankFrame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)

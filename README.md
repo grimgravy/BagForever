@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.10
+Version: 1.4.11
 
 ## Install
 
@@ -59,6 +59,9 @@ Version: 1.4.10
   character visited the bank, so the Bank/Total lines only
   appear after the first bank visit with this version (and
   can be stale if the bank changed since).
+- Dark modern frame like the WoW Forever bag: near-black brown
+  window, thin dark-gold edge, circular backpack icon and
+  centered gold title (coin icon on the Bank window).
 - Footer shows your gold and free/total slots.
 - **"Sell junk"** button: while a merchant window is open, sells all
   grey (poor quality) items one at a time.
