@@ -1917,6 +1917,8 @@ local function CreateSearchBox(parent, onChanged)
     })
     box:SetBackdropColor(0.02, 0.02, 0.02, 0.92)
     box:SetBackdropBorderColor(0.45, 0.38, 0.22, 1)
+    -- Typed text bright white so it reads on the dark field.
+    box:SetTextColor(1, 1, 1)
     -- Gold magnifying glass at the left inside the box; typed
     -- text is inset so it never overlaps the icon. FontAwesome
     -- fa-search glyph rendered gold into media/search.tga
@@ -1960,8 +1962,11 @@ local function CreateSearchBox(parent, onChanged)
     end)
 
     RegisterMouseControl(parent, box)
-    local label = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local label = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     label:SetPoint("LEFT", box, "LEFT", 26, 0)
+    -- Light warm grey-gold placeholder, readable on the dark box
+    -- (GameFontDisableSmall was too dark).
+    label:SetTextColor(0.85, 0.80, 0.65)
     label:SetText("Search")
     box:SetScript("OnEditFocusGained", function(self)
         if not WindowIsOpen(parent) then
