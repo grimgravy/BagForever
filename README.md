@@ -6,14 +6,16 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.8
+Version: 1.4.9
 
 ## Install
 
 1. Create a `BagForever` folder inside `Interface/AddOns/` in your
-   WoW 3.3.5 folder and put `BagForever.lua` and `BagForever.toc`
-   inside it, so you end up with
-   `Interface/AddOns/BagForever/BagForever.toc`.
+   WoW 3.3.5 folder and put `BagForever.lua`, `BagForever.toc`
+   and the `media` folder inside it (keep the folder structure
+   when extracting the zip), so you end up with
+   `Interface/AddOns/BagForever/BagForever.toc` and
+   `Interface/AddOns/BagForever/media/search.tga`.
 2. Log in (or `/reload` if you are already in game) and make sure
    BagForever is enabled on the character select AddOns list.
 3. Press **B** or click a bag on the bag bar — BagForever opens
@@ -29,7 +31,7 @@ Version: 1.4.8
   clamped to the screen and the grid scrolls with the mouse wheel
   (the scrollbar only appears when the grid does not fit).
 - **Search box** at the top of each window: type part of an item
-  name and non-matching items dim out. A gold magnifying-glass icon in a dark inset field
+  name and non-matching items dim out. A gold FontAwesome magnifying-glass icon in a dark inset field
   marks the box (click it to focus); the x button or Esc clears
   the search.
 - **Quality and type filters** under the search box in both

@@ -1918,18 +1918,16 @@ local function CreateSearchBox(parent, onChanged)
     box:SetBackdropColor(0.02, 0.02, 0.02, 0.92)
     box:SetBackdropBorderColor(0.45, 0.38, 0.22, 1)
     -- Gold magnifying glass at the left inside the box; typed
-    -- text is inset so it never overlaps the icon. Spyglass
-    -- item icon tinted gold: a plain 3.3.5 texture (the retail
-    -- searchbox icon texture does not exist in this client).
+    -- text is inset so it never overlaps the icon. FontAwesome
+    -- fa-search glyph rendered gold into media/search.tga
+    -- (the retail searchbox icon does not exist in 3.3.5).
     box:SetTextInsets(24, 20, 0, 0)
     local icon = CreateFrame("Button", nil, box)
     icon:SetSize(18, 18)
     icon:SetPoint("LEFT", box, "LEFT", 3, 0)
     local iconTex = icon:CreateTexture(nil, "OVERLAY")
     iconTex:SetAllPoints(icon)
-    iconTex:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_02")
-    iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    iconTex:SetVertexColor(1, 0.82, 0.25)
+    iconTex:SetTexture("Interface\\AddOns\\BagForever\\media\\search")
     icon:SetScript("OnClick", function()
         if WindowIsOpen(parent) then box:SetFocus() end
     end)
