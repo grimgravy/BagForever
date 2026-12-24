@@ -1836,18 +1836,35 @@ local function CreateSearchBox(parent, onChanged)
     box:SetHeight(20)
     box:SetPoint("TOPLEFT", PADDING + 6, -38)
     box:SetAutoFocus(false)
-    -- Magnifying glass at the left inside the box; typed text
-    -- is inset so it never overlaps the icon. Spyglass item
-    -- icon: a plain 3.3.5 texture (the retail searchbox icon
-    -- texture does not exist in this client).
-    box:SetTextInsets(20, 18, 0, 0)
+    -- Dark inset search field like the WoW Forever bag: hide
+    -- the InputBoxTemplate border art and use a dark backdrop
+    -- with a thin muted-gold edge instead.
+    for _, region in ipairs({ box:GetRegions() }) do
+        if region:GetObjectType() == "Texture" then
+            region:SetAlpha(0)
+        end
+    end
+    box:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 10,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    box:SetBackdropColor(0.02, 0.02, 0.02, 0.92)
+    box:SetBackdropBorderColor(0.45, 0.38, 0.22, 1)
+    -- Gold magnifying glass at the left inside the box; typed
+    -- text is inset so it never overlaps the icon. Spyglass
+    -- item icon tinted gold: a plain 3.3.5 texture (the retail
+    -- searchbox icon texture does not exist in this client).
+    box:SetTextInsets(24, 20, 0, 0)
     local icon = CreateFrame("Button", nil, box)
-    icon:SetSize(16, 16)
-    icon:SetPoint("LEFT", box, "LEFT", 2, 0)
+    icon:SetSize(18, 18)
+    icon:SetPoint("LEFT", box, "LEFT", 3, 0)
     local iconTex = icon:CreateTexture(nil, "OVERLAY")
     iconTex:SetAllPoints(icon)
     iconTex:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_02")
     iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    iconTex:SetVertexColor(1, 0.82, 0.25)
     icon:SetScript("OnClick", function()
         if WindowIsOpen(parent) then box:SetFocus() end
     end)
@@ -1859,6 +1876,7 @@ local function CreateSearchBox(parent, onChanged)
     local clearTex = clear:CreateTexture(nil, "OVERLAY")
     clearTex:SetAllPoints(clear)
     clearTex:SetTexture("Interface\\RAIDFRAME\\ReadyCheck-NotReady")
+    clearTex:SetVertexColor(0.85, 0.75, 0.55)
     clear:Hide()
     clear:SetScript("OnClick", function()
         if not WindowIsOpen(parent) then return end
@@ -1880,7 +1898,7 @@ local function CreateSearchBox(parent, onChanged)
 
     RegisterMouseControl(parent, box)
     local label = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    label:SetPoint("LEFT", box, "LEFT", 22, 0)
+    label:SetPoint("LEFT", box, "LEFT", 26, 0)
     label:SetText("Search")
     box:SetScript("OnEditFocusGained", function(self)
         if not WindowIsOpen(parent) then

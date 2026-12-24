@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.6
+Version: 1.4.7
 
 ## Install
 
@@ -28,7 +28,7 @@ Version: 1.4.6
   clamped to the screen and the grid scrolls with the mouse wheel
   (the scrollbar only appears when the grid does not fit).
 - **Search box** at the top of each window: type part of an item
-  name and non-matching items dim out. A magnifying-glass icon
+  name and non-matching items dim out. A gold magnifying-glass icon in a dark inset field
   marks the box (click it to focus); the x button or Esc clears
   the search.
 - **Quality and type filters** under the search box in both
