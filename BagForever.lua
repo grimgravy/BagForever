@@ -1,14 +1,14 @@
 -- BagForever: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
--- both with a search box.
+-- both with a search box and quality/type filters.
 
 local ADDON_NAME = "BagForever"
 
 local SLOT_SIZE = 37
 local SLOT_GAP = 4
 local PADDING = 12
-local HEADER_HEIGHT = 64   -- title + search box
+local HEADER_HEIGHT = 108  -- title + search box + filter rows
 local FOOTER_HEIGHT = 30   -- gold / free slots / junk button
 
 local frame
@@ -27,6 +27,11 @@ local buySlotButton
 local bankButtons = {}
 local bankBagButtons = {}
 local bankSearchText = ""
+-- Session-only search filters, one set per window. quality is nil
+-- (all) or 0-4 (4 means Epic and above); category is nil (all) or
+-- a SortCategory value 1-5 (Misc also matches junk, category 6).
+local bagsFilter = { quality = nil, category = nil }
+local bankFilter = { quality = nil, category = nil }
 local bankOpen = false
 local bankClosingFromEvent = false
 local bagsOpenedForBank = false
@@ -82,6 +87,44 @@ local function ItemName(link)
     return link:match("%[(.-)%]")
 end
 
+local EQUIPMENT_TYPES = {
+    ["Armor"] = true, ["Weapon"] = true,
+    ["Armadura"] = true, ["Arma"] = true,
+}
+local CONSUMABLE_TYPES = {
+    ["Consumable"] = true, ["Consumível"] = true,
+}
+local TRADE_TYPES = {
+    ["Trade Goods"] = true, ["Gem"] = true, ["Recipe"] = true,
+    ["Glyph"] = true, ["Container"] = true, ["Quiver"] = true,
+    ["Mercadorias"] = true, ["Gema"] = true, ["Receita"] = true,
+    ["Glifo"] = true, ["Recipiente"] = true, ["Aljava"] = true,
+}
+local QUEST_TYPES = {
+    ["Quest"] = true, ["Missão"] = true,
+}
+
+local function SortCategory(quality, itemType, itemSubType, equipLoc, isQuest)
+    if quality == 0 then return 6 end              -- junk last
+    if (equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG")
+        or EQUIPMENT_TYPES[itemType] then
+        return 1                                   -- equipment
+    end
+    if CONSUMABLE_TYPES[itemType]
+        or itemSubType == "Food & Drink" or itemSubType == "Potion"
+        or itemSubType == "Elixir" or itemSubType == "Flask"
+        or itemSubType == "Bandage" then
+        return 2                                   -- consumables
+    end
+    if TRADE_TYPES[itemType] or itemSubType == "Reagent" then
+        return 3                                   -- trade goods / profession
+    end
+    if isQuest or QUEST_TYPES[itemType] then
+        return 4                                   -- quest
+    end
+    return 5                                       -- miscellaneous
+end
+
 local function MatchesSearch(bag, slot, text)
     if not text or text == "" then return true end
     local link = GetContainerItemLink(bag, slot)
@@ -90,7 +133,44 @@ local function MatchesSearch(bag, slot, text)
     return name:lower():find(text, 1, true) ~= nil
 end
 
-local function UpdateButton(button, bag, slot, text)
+-- Quality/type filter check. Quality comes from GetItemInfo via
+-- the item link (container quality is unreliable on some clients);
+-- type reuses the sort categories. Combines with text search (AND)
+-- in UpdateButton.
+local function MatchesFilters(bag, slot, filter)
+    if not filter or (filter.quality == nil and filter.category == nil) then
+        return true
+    end
+    local link = GetContainerItemLink(bag, slot)
+    if not link then return false end
+    local _, _, quality, _, _, itemType, itemSubType, _, equipLoc =
+        GetItemInfo(link)
+    if filter.quality ~= nil then
+        if quality == nil then return false end
+        if filter.quality >= 4 then
+            if quality < 4 then return false end
+        elseif quality ~= filter.quality then
+            return false
+        end
+    end
+    if filter.category ~= nil then
+        local isQuest = false
+        if GetContainerItemQuestInfo then
+            isQuest = GetContainerItemQuestInfo(bag, slot)
+        end
+        local category = SortCategory(quality or 1, itemType,
+            itemSubType, equipLoc, isQuest)
+        if filter.category == 5 then
+            -- Misc also covers junk (category 6)
+            if category ~= 5 and category ~= 6 then return false end
+        elseif category ~= filter.category then
+            return false
+        end
+    end
+    return true
+end
+
+local function UpdateButton(button, bag, slot, text, filter)
     button.bag = bag
     button.slot = slot
     -- secure right-click use: type2/bag/slot attributes.
@@ -142,8 +222,9 @@ local function UpdateButton(button, bag, slot, text)
             button.cooldown:Hide()
         end
 
-        -- search filter + locked state
-        if not MatchesSearch(bag, slot, text) then
+        -- search + quality/type filters (AND), then locked state
+        if not MatchesSearch(bag, slot, text)
+            or not MatchesFilters(bag, slot, filter) then
             button.icon:SetDesaturated(true)
             button.icon:SetAlpha(0.25)
             button.count:SetAlpha(0.25)
@@ -287,7 +368,7 @@ local function CollectSlots(bagIds)
 end
 
 -- Lay out a slot grid inside a window; returns width, height.
-local function LayoutGrid(window, store, slots, text, headerHeight, cols)
+local function LayoutGrid(window, store, slots, text, headerHeight, cols, filter)
     local total = #slots
     local rows = math.max(1, math.ceil(total / cols))
 
@@ -305,7 +386,7 @@ local function LayoutGrid(window, store, slots, text, headerHeight, cols)
         button:SetPoint("TOPLEFT", window, "TOPLEFT",
             PADDING + col * (SLOT_SIZE + SLOT_GAP),
             -(headerHeight + row * (SLOT_SIZE + SLOT_GAP)))
-        UpdateButton(button, entry.bag, entry.slot, text)
+        UpdateButton(button, entry.bag, entry.slot, text, filter)
     end
     for i = #slots + 1, #store do
         store[i]:Hide()
@@ -330,8 +411,9 @@ local function Refresh()
         cols = 12
     end
     local width = LayoutGrid(frame, buttons, slots, searchText,
-        HEADER_HEIGHT, cols)
+        HEADER_HEIGHT, cols, bagsFilter)
     searchBox:SetWidth(width - PADDING * 2 - 24)
+    LayoutFilterButtons(bagsFilter, width)
 
     local money = GetMoney()
     local moneyText
@@ -433,8 +515,9 @@ local function RefreshBank()
     local slots, total, free = CollectSlots(BankBagIds())
     local cols = total <= 40 and 8 or 12
     local width = LayoutGrid(bankFrame, bankButtons, slots, bankSearchText,
-        BANK_HEADER_HEIGHT, cols)
+        BANK_HEADER_HEIGHT, cols, bankFilter)
     bankSearchBox:SetWidth(width - PADDING * 2 - 24)
+    LayoutFilterButtons(bankFilter, width)
 
     bankFooterText:SetText("|cffaaaaaa" .. free .. "/" .. total
         .. " free slots|r")
@@ -478,44 +561,6 @@ end
 -- One move per tick, re-planning from the live bag state each time,
 -- so locked slots and specialized bags (herb, mining, ...) are
 -- handled by waiting or skipping instead of corrupting the order.
-local EQUIPMENT_TYPES = {
-    ["Armor"] = true, ["Weapon"] = true,
-    ["Armadura"] = true, ["Arma"] = true,
-}
-local CONSUMABLE_TYPES = {
-    ["Consumable"] = true, ["Consumível"] = true,
-}
-local TRADE_TYPES = {
-    ["Trade Goods"] = true, ["Gem"] = true, ["Recipe"] = true,
-    ["Glyph"] = true, ["Container"] = true, ["Quiver"] = true,
-    ["Mercadorias"] = true, ["Gema"] = true, ["Receita"] = true,
-    ["Glifo"] = true, ["Recipiente"] = true, ["Aljava"] = true,
-}
-local QUEST_TYPES = {
-    ["Quest"] = true, ["Missão"] = true,
-}
-
-local function SortCategory(quality, itemType, itemSubType, equipLoc, isQuest)
-    if quality == 0 then return 6 end              -- junk last
-    if (equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG")
-        or EQUIPMENT_TYPES[itemType] then
-        return 1                                   -- equipment
-    end
-    if CONSUMABLE_TYPES[itemType]
-        or itemSubType == "Food & Drink" or itemSubType == "Potion"
-        or itemSubType == "Elixir" or itemSubType == "Flask"
-        or itemSubType == "Bandage" then
-        return 2                                   -- consumables
-    end
-    if TRADE_TYPES[itemType] or itemSubType == "Reagent" then
-        return 3                                   -- trade goods / profession
-    end
-    if isQuest or QUEST_TYPES[itemType] then
-        return 4                                   -- quest
-    end
-    return 5                                       -- miscellaneous
-end
-
 local function SortItemInfo(bag, slot)
     local link = GetContainerItemLink(bag, slot)
     if not link then return nil end
@@ -909,6 +954,103 @@ local function CreateSearchBox(parent, onChanged)
     return box
 end
 
+
+local QUALITY_FILTERS = {
+    { label = "All", value = nil },
+    { label = "Poor", value = 0 },
+    { label = "Common", value = 1 },
+    { label = "Uncommon", value = 2 },
+    { label = "Rare", value = 3 },
+    { label = "Epic+", value = 4 },
+}
+local TYPE_FILTERS = {
+    { label = "All", value = nil },
+    { label = "Equip", value = 1 },
+    { label = "Consum.", value = 2 },
+    { label = "Trade", value = 3 },
+    { label = "Quest", value = 4 },
+    { label = "Misc", value = 5 },
+}
+local FILTER_ROW_Y = { quality = -62, category = -84 }
+
+local function UpdateFilterButtons(filter)
+    if not filter.buttons then return end
+    for _, group in ipairs({ "quality", "category" }) do
+        for _, button in ipairs(filter.buttons[group]) do
+            if filter[group] == button.filterValue then
+                button:SetBackdropBorderColor(1, 0.82, 0, 1)
+                button:SetBackdropColor(0.25, 0.2, 0.05, 1)
+            else
+                button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
+                button:SetBackdropColor(0.08, 0.08, 0.08, 1)
+            end
+        end
+    end
+end
+
+-- Stretch the filter rows to the window width (called from Refresh).
+local function LayoutFilterButtons(filter, width)
+    if not filter.buttons then return end
+    local buttonWidth = (width - PADDING * 2 - 5 * 4) / 6
+    for _, group in ipairs({ "quality", "category" }) do
+        for i, button in ipairs(filter.buttons[group]) do
+            button:SetWidth(buttonWidth)
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", button:GetParent(), "TOPLEFT",
+                PADDING + (i - 1) * (buttonWidth + 4),
+                FILTER_ROW_Y[group])
+        end
+    end
+end
+
+-- Two compact toggle rows under the search box: quality on top,
+-- type below. Clicking the active filter (or All) clears it.
+local function CreateFilterButtons(parent, filter, onChanged)
+    filter.buttons = { quality = {}, category = {} }
+    local groups = {
+        { key = "quality", defs = QUALITY_FILTERS },
+        { key = "category", defs = TYPE_FILTERS },
+    }
+    for _, group in ipairs(groups) do
+        for i, def in ipairs(group.defs) do
+            local button = CreateFrame("Button", nil, parent)
+            button:SetWidth(50)
+            button:SetHeight(18)
+            button:SetBackdrop({
+                bgFile = "Interface\\Buttons\\UI-EmptySlot",
+                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                tile = false,
+                edgeSize = 8,
+                insets = { left = 2, right = 2, top = 2, bottom = 2 },
+            })
+            button:SetBackdropColor(0.08, 0.08, 0.08, 1)
+            button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
+            button.filterValue = def.value
+            local text = button:CreateFontString(nil, "OVERLAY",
+                "GameFontNormalSmall")
+            text:SetPoint("CENTER", 0, 0)
+            text:SetText(def.label)
+            if group.key == "quality" and def.value ~= nil then
+                local color = QUALITY_COLORS[def.value]
+                if color then
+                    text:SetTextColor(color.r, color.g, color.b)
+                end
+            end
+            button:SetScript("OnClick", function()
+                if filter[group.key] == def.value then
+                    filter[group.key] = nil
+                else
+                    filter[group.key] = def.value
+                end
+                UpdateFilterButtons(filter)
+                onChanged()
+            end)
+            filter.buttons[group.key][i] = button
+        end
+    end
+    UpdateFilterButtons(filter)
+end
+
 local function CreateMainFrame()
     frame = CreateFrame("Frame", "BagForeverFrame", UIParent)
     frame:SetWidth(420)
@@ -953,6 +1095,7 @@ local function CreateMainFrame()
         searchText = text
         Refresh()
     end)
+    CreateFilterButtons(frame, bagsFilter, Refresh)
 
     footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     footerText:SetPoint("BOTTOMLEFT", PADDING + 4, 14)
@@ -1098,6 +1241,7 @@ local function CreateBankFrame()
         bankSearchText = text
         RefreshBank()
     end)
+    CreateFilterButtons(bankFrame, bankFilter, RefreshBank)
 
     for i = 1, 7 do
         CreateBankBagButton(i)

@@ -24,6 +24,13 @@ matching "Bank" window. UI text is in English.
   items, dark empty slots.
 - **Search box** at the top of each window: type part of an item
   name and non-matching items dim out. Esc clears the search.
+- **Quality and type filters** under the search box in both
+  windows: quality (All, Poor, Common, Uncommon, Rare, Epic+) and
+  type (All, Equip, Consum., Trade, Quest, Misc). Filters combine
+  with the text search — an item must match all of them to stay
+  lit. Click the active filter again (or All) to clear it. The
+  selected filter is outlined in gold; choices last for the
+  session and are independent per window.
 - Left-click / drag to move items, right-click to use (or sell at a
   vendor), Shift-click to link in chat, Ctrl-click to dress up,
   Alt-click to split a stack. Hover for the normal item tooltip.
