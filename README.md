@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.5
+Version: 1.4.6
 
 ## Install
 
@@ -48,6 +48,14 @@ Version: 1.4.5
   (coin bag) cursor over a sellable item at a merchant, and the
   inspect (magnifier) cursor while Ctrl is held over an
   equippable item.
+- **Item quantities in the tooltip**: hovering a slot in the
+  Bags or Bank window appends "Bags: X", "Bank: Y" and
+  "Total: Z" for that item. Bags are counted live; the bank
+  count is live while the bank is open and otherwise comes
+  from a per-character cache saved the last time that
+  character visited the bank, so the Bank/Total lines only
+  appear after the first bank visit with this version (and
+  can be stale if the bank changed since).
 - Footer shows your gold and free/total slots.
 - **"Sell junk"** button: while a merchant window is open, sells all
   grey (poor quality) items one at a time.

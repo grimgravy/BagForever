@@ -734,6 +734,82 @@ GetDB = function()
     return BagForeverDB
 end
 
+-- Item quantity tooltip: how many of the hovered item are in
+-- the bags and in the bank. Bags are counted live; the bank
+-- is counted live while the bank is open and from a
+-- per-character SavedVariables cache otherwise (updated on
+-- BANKFRAME_OPENED and on bag changes while the bank is
+-- open), so the bank line only appears after the character
+-- has visited the bank at least once with this version.
+local function ItemIDFromLink(link)
+    if not link then return nil end
+    return tonumber(link:match("item:(%d+)"))
+end
+
+local function CountItemInContainers(itemID, firstBag, lastBag)
+    local total = 0
+    for bag = firstBag, lastBag do
+        for slot = 1, GetContainerNumSlots(bag) or 0 do
+            if ItemIDFromLink(GetContainerItemLink(bag, slot)) == itemID then
+                local _, count = GetContainerItemInfo(bag, slot)
+                total = total + (count or 1)
+            end
+        end
+    end
+    return total
+end
+
+local function BankCacheKey()
+    return (GetRealmName() or "?") .. "-" .. (UnitName("player") or "?")
+end
+
+local function UpdateBankCache()
+    if not bankOpen then return end
+    local counts = {}
+    for bag = -1, 11 do
+        if bag == -1 or bag >= 5 then
+            for slot = 1, GetContainerNumSlots(bag) or 0 do
+                local itemID = ItemIDFromLink(
+                    GetContainerItemLink(bag, slot))
+                if itemID then
+                    local _, count = GetContainerItemInfo(bag, slot)
+                    counts[tostring(itemID)] =
+                        (counts[tostring(itemID)] or 0) + (count or 1)
+                end
+            end
+        end
+    end
+    local db = GetDB()
+    if not db.bankCounts then db.bankCounts = {} end
+    db.bankCounts[BankCacheKey()] = counts
+end
+
+local function AddQuantityTooltipLines(bag, slot)
+    local itemID = ItemIDFromLink(GetContainerItemLink(bag, slot))
+    if not itemID then return end
+    local bagsCount = CountItemInContainers(itemID, 0, 4)
+    local bankCount, bankKnown
+    if bankOpen then
+        bankCount = CountItemInContainers(itemID, -1, -1)
+            + CountItemInContainers(itemID, 5, 11)
+        bankKnown = true
+    else
+        local db = GetDB()
+        local cache = db.bankCounts and db.bankCounts[BankCacheKey()]
+        if cache then
+            bankCount = cache[tostring(itemID)] or 0
+            bankKnown = true
+        end
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Bags: " .. bagsCount, 1, 1, 1)
+    if bankKnown then
+        GameTooltip:AddLine("Bank: " .. bankCount, 1, 1, 1)
+        GameTooltip:AddLine("Total: " .. (bagsCount + bankCount),
+            1, 0.82, 0)
+    end
+end
+
 local function ItemName(link)
     if not link then return nil end
     local name = GetItemInfo(link)
@@ -1031,6 +1107,7 @@ local function ButtonOnEnter(self)
     if not self.bag then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetBagItem(self.bag, self.slot)
+    AddQuantityTooltipLines(self.bag, self.slot)
     GameTooltip:Show()
 end
 
@@ -2282,6 +2359,7 @@ local function CreateBankFrame()
     bankFrame:SetScript("OnEvent", function(_, event)
         if event == "BANKFRAME_OPENED" then
             bankOpen = true
+            UpdateBankCache()
             if not GetDB().useDefault then
                 if SuppressDefaultBank then SuppressDefaultBank() end
                 if not bagsOpen then
@@ -2302,6 +2380,7 @@ local function CreateBankFrame()
                 HideWindow(frame)
             end
         else
+            if bankOpen then UpdateBankCache() end
             RefreshBank()
         end
     end)
