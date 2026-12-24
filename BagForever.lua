@@ -2409,16 +2409,65 @@ end
 -- if combat already ended while dragging). The ghost is
 -- sized and scaled like the window and clamped to screen,
 -- so the outline is exactly where the window will land.
+--
+-- The ghost is positioned manually from GetCursorPosition
+-- on every OnUpdate, NOT with StartMoving: the 1.4.23 ghost
+-- had EnableMouse(false) (so it could not block Healium)
+-- and StartMoving on a mouse-disabled frame that never
+-- received the mouse-down does not track the cursor in
+-- 3.3.5 -- the outline just sat where it spawned and the
+-- window "did not move". The drag also starts on
+-- OnMouseDown (see CreateDragHandle), not only on
+-- OnDragStart, so it does not depend on the client's drag
+-- threshold/recognition either; OnDragStart remains as a
+-- fallback for drags starting on the window/scroll frame,
+-- and the guards below make the duplicate events harmless.
 local dragGhost
 local dragGhostWindow
 local dragGhostSave
+local dragDirectWindow
+local dragStartCursorX, dragStartCursorY
+local dragStartLeft, dragStartBottom
+local dragGhostLeft, dragGhostBottom
+
+local function UpdateGhostDragPosition()
+    if not dragGhostWindow or not dragGhost then return end
+    local cursorX, cursorY = GetCursorPosition()
+    local ghostScale = dragGhost:GetEffectiveScale()
+    if not cursorX or not ghostScale or ghostScale == 0 then
+        return
+    end
+    -- Cursor deltas are in screen pixels; dividing by the
+    -- ghost's effective scale converts them to the offset
+    -- units SetPoint expects for the ghost (and, since the
+    -- ghost copies the window's scale, for the window too).
+    local left = dragStartLeft
+        + (cursorX - dragStartCursorX) / ghostScale
+    local bottom = dragStartBottom
+        + (cursorY - dragStartCursorY) / ghostScale
+    -- Clamp the whole outline to the screen.
+    local maxLeft = UIParent:GetWidth()
+        * UIParent:GetEffectiveScale() / ghostScale
+        - dragGhost:GetWidth()
+    local maxBottom = UIParent:GetHeight()
+        * UIParent:GetEffectiveScale() / ghostScale
+        - dragGhost:GetHeight()
+    left = math.max(0, math.min(math.max(0, maxLeft), left))
+    bottom = math.max(0, math.min(math.max(0, maxBottom), bottom))
+    dragGhostLeft, dragGhostBottom = left, bottom
+    dragGhost:ClearAllPoints()
+    dragGhost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
+        left, bottom)
+end
 
 local function FinishGhostDrag()
     if not dragGhostWindow then return end
+    -- Capture the release point even if OnMouseUp/OnDragStop
+    -- beat the next OnUpdate tick.
+    UpdateGhostDragPosition()
     local window, save = dragGhostWindow, dragGhostSave
+    local left, bottom = dragGhostLeft, dragGhostBottom
     dragGhostWindow, dragGhostSave = nil, nil
-    dragGhost:StopMovingOrSizing()
-    local left, bottom = dragGhost:GetLeft(), dragGhost:GetBottom()
     dragGhost:Hide()
     if not left or not bottom then return end
     DeferOrRun(function()
@@ -2434,7 +2483,10 @@ end
 
 local function StartWindowDrag(window, save)
     if not WindowIsOpen(window) then return end
+    if dragGhostWindow == window then return end
     if not InCombatLockdown() then
+        if dragDirectWindow == window then return end
+        dragDirectWindow = window
         window:StartMoving()
         return
     end
@@ -2459,14 +2511,18 @@ local function StartWindowDrag(window, save)
         label:SetPoint("TOP", 0, -12)
         label:SetTextColor(1, 0.82, 0.25)
         label:SetText("Release to move here when combat ends")
-        -- If the window is closed mid-drag its drag handle
-        -- loses mouse and OnDragStop may never fire; finish
-        -- as soon as the button is actually released so the
-        -- ghost cannot stick to the cursor.
+        -- Manual cursor tracking (see the note above), and
+        -- finish as soon as the button is actually released:
+        -- if the window is closed mid-drag its drag handle
+        -- loses mouse and OnMouseUp/OnDragStop may never
+        -- fire, so this also keeps the ghost from sticking
+        -- to the cursor.
         dragGhost:SetScript("OnUpdate", function()
-            if dragGhostWindow
-                and not IsMouseButtonDown("LeftButton") then
+            if not dragGhostWindow then return end
+            if not IsMouseButtonDown("LeftButton") then
                 FinishGhostDrag()
+            else
+                UpdateGhostDragPosition()
             end
         end)
         dragGhost:Hide()
@@ -2475,17 +2531,24 @@ local function StartWindowDrag(window, save)
     dragGhost:SetScale(window:GetScale())
     dragGhost:SetWidth(window:GetWidth())
     dragGhost:SetHeight(window:GetHeight())
+    dragStartLeft = window:GetLeft() or 0
+    dragStartBottom = window:GetBottom() or 0
+    dragGhostLeft, dragGhostBottom = dragStartLeft, dragStartBottom
+    dragStartCursorX, dragStartCursorY = GetCursorPosition()
     dragGhost:ClearAllPoints()
     dragGhost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
-        window:GetLeft() or 0, window:GetBottom() or 0)
+        dragStartLeft, dragStartBottom)
     dragGhost:Show()
-    dragGhost:StartMoving()
+    UpdateGhostDragPosition()
 end
 
 local function StopWindowDrag(window, save)
     if dragGhostWindow == window then
         FinishGhostDrag()
         return
+    end
+    if dragDirectWindow == window then
+        dragDirectWindow = nil
     end
     -- Direct (out-of-combat) drag. Combat may have started
     -- mid-drag; StopMovingOrSizing on a protected parent is
@@ -2506,14 +2569,42 @@ end
 -- open state immediately, in or out of combat, and a
 -- closed alpha-0 window still eats no clicks. It stops
 -- short of the close button so that stays clickable.
+--
+-- The handle itself sits in the MEDIUM strata (the window
+-- is BACKGROUND, below Healium): if Healium or another
+-- LOW-strata frame overlaps the title bar, a BACKGROUND
+-- handle would never receive the mouse-down and the bags
+-- could not be dragged away from it at all -- which is
+-- exactly when the user needs to move them. The exception
+-- is only this 36px title strip and only while the window
+-- is open: closing disables the handle's mouse at once
+-- (registered mouse control), so a closed/invisible window
+-- still never blocks Healium.
 local function CreateDragHandle(window, save)
     local handle = CreateFrame("Frame", nil, window)
     handle:SetPoint("TOPLEFT", 0, 0)
     handle:SetPoint("TOPRIGHT", -34, 0)
     handle:SetHeight(36)
+    handle:SetFrameStrata("MEDIUM")
+    handle:SetFrameLevel(70)
     handle:EnableMouse(true)
     handle:RegisterForDrag("LeftButton")
     RegisterMouseControl(window, handle)
+    window.bfDragHandle = handle
+    -- Start on mouse-down, not only OnDragStart: the ghost
+    -- then tracks from the first pixel of movement and does
+    -- not depend on drag recognition. OnDragStart/Stop stay
+    -- as fallbacks; Start/StopWindowDrag ignore duplicates.
+    handle:SetScript("OnMouseDown", function(_, mouseButton)
+        if mouseButton == "LeftButton" then
+            StartWindowDrag(window, save)
+        end
+    end)
+    handle:SetScript("OnMouseUp", function(_, mouseButton)
+        if mouseButton == "LeftButton" then
+            StopWindowDrag(window, save)
+        end
+    end)
     handle:SetScript("OnDragStart", function()
         StartWindowDrag(window, save)
     end)
@@ -3391,7 +3482,13 @@ SlashCmdList["BAGFOREVER"] = function(msg)
                 sample and sample:GetAttribute("type2"))
             .. " type=" .. tostring(
                 sample and sample:GetAttribute("type"))
-            .. " buttons=" .. #buttons)
+            .. " buttons=" .. #buttons
+            .. " dragHandleMouse=" .. tostring(frame
+                and frame.bfDragHandle
+                and frame.bfDragHandle.IsMouseEnabled
+                and frame.bfDragHandle:IsMouseEnabled())
+            .. " ghostDrag=" .. tostring(
+                dragGhostWindow ~= nil))
     elseif msg == "combatopen" then
         local db = GetDB()
         db.combatOpen = not db.combatOpen

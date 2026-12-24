@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.23
+Version: 1.4.24
 
 ## Install
 
@@ -93,8 +93,12 @@ Version: 1.4.23
   empty grid space) also works during combat: the secure slot
   buttons make the window a protected parent that the client
   will not move under combat lockdown, so in combat you drag a
-  gold ghost outline instead and the window jumps to the
+  gold ghost outline instead (it follows the mouse from the
+  title bar) and the window jumps to the
   dropped spot — saving its position — the moment combat ends.
+  The title-bar drag strip stays clickable above Healium while
+  the bags are open, so the bags can always be dragged clear of
+  it; it stops eating clicks the moment the bags close.
   By default combat-open mode
   is on: the Bags window opens instantly even during combat.
   There is no invisible click blocker over the closed bags:
@@ -212,10 +216,13 @@ Version: 1.4.23
   Toggling the mode during combat applies when combat ends.
   Moving a window is likewise protected in combat (the secure
   slot buttons make it a protected parent), so dragging during
-  combat moves a ghost outline and the real window follows to
+  combat moves a ghost outline (tracked manually from the
+  cursor; a mouse-disabled outline cannot use the client's
+  built-in frame moving) and the real window follows to
   the dropped spot when combat ends; the title-bar drag handle
   is a plain frame, so the drag can start even when the bags
-  were opened mid-combat.
+  were opened mid-combat, and it sits above Healium while the
+  bags are open so an overlap cannot trap the bags in place.
   Either way, structural grid refresh (layout, slot
   attributes), sorting and selling junk are deferred or
   paused until combat ends; icons, counts, cooldowns and
