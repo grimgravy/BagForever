@@ -75,3 +75,12 @@ matching "Bank" window. UI text is in English.
 - Uses only the 3.3.5 API (`GetContainerItemInfo`,
   `PickupContainerItem`, `GetNumBankSlots`, etc.); no modern
   `C_Container` calls.
+- Item slots are secure buttons (`SecureActionButtonTemplate`):
+  right-click item use, selling and bag/bank moves run through
+  the secure path, so usable items (pets, consumables, quest
+  items) do not trigger the "blocked from an action only
+  available to the Blizzard UI" error. Because secure frames
+  cannot be reconfigured in combat, opening/closing the windows,
+  refreshing the grid, sorting and selling junk are deferred or
+  paused until combat ends; right-click use of items already
+  shown keeps working in combat.

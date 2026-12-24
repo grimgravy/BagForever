@@ -35,6 +35,32 @@ local RestoreDefaultBank
 local sellQueue = {}
 local sellTimer = 0
 
+-- Slot buttons are secure (SecureActionButtonTemplate) so that
+-- right-click item use goes through the secure path instead of
+-- tainted addon code calling UseContainerItem, which the game
+-- blocks for protected items (blocked-action error). Secure frames and their parents
+-- cannot be shown, hidden, moved, scaled or re-attributed during
+-- combat, so those operations are deferred until combat ends.
+local deferredActions = {}
+local pendingRefresh = false
+local pendingBankRefresh = false
+
+local function DeferOrRun(action)
+    if InCombatLockdown() then
+        deferredActions[#deferredActions + 1] = action
+    else
+        action()
+    end
+end
+
+local function ShowWindow(window)
+    DeferOrRun(function() window:Show() end)
+end
+
+local function HideWindow(window)
+    DeferOrRun(function() window:Hide() end)
+end
+
 local QUALITY_COLORS = ITEM_QUALITY_COLORS
 
 local function Print(msg)
@@ -67,6 +93,14 @@ end
 local function UpdateButton(button, bag, slot, text)
     button.bag = bag
     button.slot = slot
+    -- secure right-click use: type2/bag/slot attributes.
+    -- Refresh() is deferred in combat, so this never runs under
+    -- combat lockdown; the guard is belt and braces.
+    if not InCombatLockdown() then
+        button:SetAttribute("type2", "item")
+        button:SetAttribute("bag", bag)
+        button:SetAttribute("slot", slot)
+    end
 
     local texture, count, locked, quality = GetContainerItemInfo(bag, slot)
     local link = GetContainerItemLink(bag, slot)
@@ -134,14 +168,18 @@ local function UpdateButton(button, bag, slot, text)
     button:Show()
 end
 
-local function ButtonOnClick(self, mouseButton)
-    local bag, slot = self.bag, self.slot
+-- Runs before the secure click handler. Left click keeps the
+-- insecure interactions (pickup/drag, link, dress up, split -
+-- none of them protected); right click does nothing here and is
+-- performed by the secure handler from the type2/bag/slot
+-- attributes, which is what makes item use, selling and
+-- bag<->bank moves work without a blocked-action error.
+local function ButtonPreClick(self, mouseButton)
+    if mouseButton == "RightButton" then return end
+    local bag = self:GetAttribute("bag")
+    local slot = self:GetAttribute("slot")
+    if bag == nil then bag, slot = self.bag, self.slot end
     if not bag then return end
-
-    if mouseButton == "RightButton" then
-        UseContainerItem(bag, slot)
-        return
-    end
 
     if IsShiftKeyDown() and self.link then
         local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
@@ -178,7 +216,9 @@ local function ButtonOnEnter(self)
 end
 
 local function CreateSlotButton(parent, store, index)
-    local button = CreateFrame("Button", nil, parent)
+    local name = parent:GetName() .. "Slot" .. index
+    local button = CreateFrame("Button", name, parent,
+        "SecureActionButtonTemplate")
     button:SetWidth(SLOT_SIZE)
     button:SetHeight(SLOT_SIZE)
     button:SetBackdrop({
@@ -192,7 +232,10 @@ local function CreateSlotButton(parent, store, index)
     button:SetBackdropBorderColor(0.2, 0.2, 0.2, 1)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
-    button:SetScript("OnClick", ButtonOnClick)
+    button:SetAttribute("type1", nil)
+    button:SetAttribute("type2", "item")
+    -- do not override OnClick: it belongs to the secure template
+    button:SetScript("PreClick", ButtonPreClick)
     button:SetScript("OnDragStart", function(self)
         if self.bag then PickupContainerItem(self.bag, self.slot) end
     end)
@@ -271,6 +314,10 @@ local function LayoutGrid(window, store, slots, text, headerHeight, cols)
 end
 
 local function Refresh()
+    if InCombatLockdown() then
+        pendingRefresh = true
+        return
+    end
     if not frame or not frame:IsShown() then return end
 
     local slots, total, free = CollectSlots({ 0, 1, 2, 3, 4 })
@@ -377,6 +424,10 @@ local function UpdateBankBagButtons()
 end
 
 local function RefreshBank()
+    if InCombatLockdown() then
+        pendingBankRefresh = true
+        return
+    end
     if not bankFrame or not bankFrame:IsShown() then return end
 
     local slots, total, free = CollectSlots(BankBagIds())
@@ -392,6 +443,10 @@ end
 
 -- Sell grey (poor quality) items, one at a time, while at a merchant.
 local function SellJunk()
+    if InCombatLockdown() then
+        Print("Cannot sell junk in combat.")
+        return
+    end
     if not (MerchantFrame and MerchantFrame:IsShown()) then
         Print("Open a merchant to sell junk.")
         return
@@ -524,6 +579,10 @@ local function StopSort(msg)
 end
 
 local function StartSort(kind)
+    if InCombatLockdown() then
+        Print("Cannot sort in combat.")
+        return
+    end
     if sortState then
         Print("Already sorting, please wait.")
         return
@@ -542,7 +601,7 @@ local function StartSort(kind)
     else
         if not frame then return end
         if not frame:IsShown() then
-            frame:Show()
+            ShowWindow(frame)
             Refresh()
         end
         bagIds = { 0, 1, 2, 3, 4 }
@@ -592,6 +651,10 @@ end
 
 local function SortTick()
     if not sortState then return end
+    if InCombatLockdown() then
+        StopSort("Sort stopped: entered combat.")
+        return
+    end
     local now = GetTime()
     if now < sortState.nextTime then return end
     sortState.nextTime = now + 0.08
@@ -748,6 +811,7 @@ end
 local function OnUpdate()
     SortTick()
     if #sellQueue == 0 then return end
+    if InCombatLockdown() then return end
     if GetTime() < sellTimer then return end
     sellTimer = GetTime() + 0.15
     if not (MerchantFrame and MerchantFrame:IsShown()) then
@@ -812,9 +876,9 @@ end
 
 local function Toggle()
     if frame:IsShown() then
-        frame:Hide()
+        HideWindow(frame)
     else
-        frame:Show()
+        ShowWindow(frame)
         Refresh()
     end
 end
@@ -854,7 +918,9 @@ local function CreateMainFrame()
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    frame:SetScript("OnDragStart", function(self)
+        if not InCombatLockdown() then self:StartMoving() end
+    end)
     frame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         SavePosition()
@@ -881,7 +947,7 @@ local function CreateMainFrame()
 
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)
-    close:SetScript("OnClick", function() frame:Hide() end)
+    close:SetScript("OnClick", function() HideWindow(frame) end)
 
     searchBox = CreateSearchBox(frame, function(text)
         searchText = text
@@ -914,7 +980,7 @@ local function CreateMainFrame()
     frame:RegisterEvent("MERCHANT_CLOSED")
     frame:SetScript("OnEvent", function(_, event)
         if event == "MERCHANT_SHOW" and not GetDB().useDefault then
-            frame:Show()
+            ShowWindow(frame)
         end
         Refresh()
     end)
@@ -991,7 +1057,9 @@ local function CreateBankFrame()
     bankFrame:SetMovable(true)
     bankFrame:EnableMouse(true)
     bankFrame:RegisterForDrag("LeftButton")
-    bankFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    bankFrame:SetScript("OnDragStart", function(self)
+        if not InCombatLockdown() then self:StartMoving() end
+    end)
     bankFrame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         SaveBankPosition()
@@ -1010,7 +1078,8 @@ local function CreateBankFrame()
         end
         -- closing our window (close button / Esc) ends the bank session;
         -- when the game itself closes the bank, the flag stops a loop
-        if bankOpen and not bankClosingFromEvent then
+        if bankOpen and not bankClosingFromEvent
+            and not InCombatLockdown() then
             CloseBankFrame()
         end
     end)
@@ -1023,7 +1092,7 @@ local function CreateBankFrame()
 
     local close = CreateFrame("Button", nil, bankFrame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)
-    close:SetScript("OnClick", function() bankFrame:Hide() end)
+    close:SetScript("OnClick", function() HideWindow(bankFrame) end)
 
     bankSearchBox = CreateSearchBox(bankFrame, function(text)
         bankSearchText = text
@@ -1077,20 +1146,20 @@ local function CreateBankFrame()
                 if SuppressDefaultBank then SuppressDefaultBank() end
                 if not frame:IsShown() then
                     bagsOpenedForBank = true
-                    frame:Show()
+                    ShowWindow(frame)
                 end
-                bankFrame:Show()
+                ShowWindow(bankFrame)
                 Refresh()
                 RefreshBank()
             end
         elseif event == "BANKFRAME_CLOSED" then
             bankOpen = false
             bankClosingFromEvent = true
-            bankFrame:Hide()
+            HideWindow(bankFrame)
             bankClosingFromEvent = false
             if bagsOpenedForBank then
                 bagsOpenedForBank = false
-                frame:Hide()
+                HideWindow(frame)
             end
         else
             RefreshBank()
@@ -1119,6 +1188,10 @@ local function InstallHooks()
     -- off-screen and make it transparent while BagForever is in use.
     SuppressDefaultBank = function()
         if not BankFrame then return end
+        if InCombatLockdown() then
+            DeferOrRun(SuppressDefaultBank)
+            return
+        end
         BankFrame:SetAlpha(0)
         BankFrame:EnableMouse(false)
         BankFrame:ClearAllPoints()
@@ -1126,6 +1199,10 @@ local function InstallHooks()
     end
     RestoreDefaultBank = function()
         if not BankFrame then return end
+        if InCombatLockdown() then
+            DeferOrRun(RestoreDefaultBank)
+            return
+        end
         BankFrame:SetAlpha(1)
         BankFrame:EnableMouse(true)
         BankFrame:ClearAllPoints()
@@ -1159,20 +1236,37 @@ local function InstallHooks()
         if UseDefault() then
             origOpenAllBags()
         else
-            frame:Show()
+            ShowWindow(frame)
             Refresh()
         end
     end
 
     CloseAllBags = function()
-        frame:Hide()
+        HideWindow(frame)
         origCloseAllBags()
     end
 end
 
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
-loader:SetScript("OnEvent", function(_, _, addonName)
+loader:RegisterEvent("PLAYER_REGEN_ENABLED")
+loader:SetScript("OnEvent", function(_, event, addonName)
+    if event == "PLAYER_REGEN_ENABLED" then
+        local actions = deferredActions
+        deferredActions = {}
+        for _, action in ipairs(actions) do
+            action()
+        end
+        if pendingRefresh then
+            pendingRefresh = false
+            Refresh()
+        end
+        if pendingBankRefresh then
+            pendingBankRefresh = false
+            RefreshBank()
+        end
+        return
+    end
     if addonName ~= ADDON_NAME then return end
     CreateMainFrame()
     CreateBankFrame()
@@ -1188,10 +1282,12 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         local db = GetDB()
         db.point, db.relativePoint, db.x, db.y, db.scale = nil, nil, nil, nil, nil
         db.bankPoint, db.bankX, db.bankY = nil, nil, nil
-        frame:SetScale(1)
-        bankFrame:SetScale(1)
-        RestorePosition()
-        RestoreBankPosition()
+        DeferOrRun(function()
+            frame:SetScale(1)
+            bankFrame:SetScale(1)
+            RestorePosition()
+            RestoreBankPosition()
+        end)
         Print("Position reset.")
     elseif msg == "default" then
         local db = GetDB()
@@ -1200,17 +1296,17 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             Print("Default game bags enabled. /bagforever default to switch back.")
             if bankOpen then
                 bankClosingFromEvent = true
-                bankFrame:Hide()
+                HideWindow(bankFrame)
                 bankClosingFromEvent = false
-                frame:Hide()
+                HideWindow(frame)
                 if RestoreDefaultBank then RestoreDefaultBank() end
             end
         else
             Print("BagForever enabled on the B key and bag bar.")
             if bankOpen then
                 if SuppressDefaultBank then SuppressDefaultBank() end
-                frame:Show()
-                bankFrame:Show()
+                ShowWindow(frame)
+                ShowWindow(bankFrame)
                 Refresh()
                 RefreshBank()
             end
@@ -1219,8 +1315,10 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         local value = tonumber(msg:match("^scale%s+([%d%.]+)"))
         if value and value >= 0.5 and value <= 2 then
             GetDB().scale = value
-            frame:SetScale(value)
-            bankFrame:SetScale(value)
+            DeferOrRun(function()
+                frame:SetScale(value)
+                bankFrame:SetScale(value)
+            end)
             Print("Scale: " .. value)
         else
             Print("Usage: /bagforever scale 0.5-2 (ex.: /bagforever scale 1.2)")
