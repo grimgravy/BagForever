@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.3.6
+Version: 1.3.7
 
 ## Install
 
@@ -122,7 +122,10 @@ Version: 1.3.6
   closed), and while Bags is closed an invisible click
   blocker covers exactly the window's rectangle so clicks
   cannot hit invisible item buttons — park the window at a
-  screen edge if that area matters. Text regions are hidden
+  screen edge if that area matters. The windows sit in the
+  MEDIUM strata like the default bags, and the blocker stops
+  eating clicks while the game menu or Addon Control Panel is
+  open, so panels above the closed window stay usable. Text regions are hidden
   explicitly while closed, because the coin icons embedded in
   the money text ignore frame transparency and would otherwise
   stay visible on screen. The Bank window is

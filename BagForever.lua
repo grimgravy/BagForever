@@ -268,6 +268,52 @@ local function RestoreVisual(window)
     end
 end
 
+-- Panels that must stay clickable over a closed (alpha-0)
+-- window: the game menu and Addon Control Panel. Their frames
+-- may not exist (ACP not installed / not loaded yet), so look
+-- them up by global name each time and guard everything.
+local PANEL_GLOBALS = {
+    "GameMenuFrame", "ACP_AddonList", "AddonListFrame",
+    "ACP_MainFrame",
+}
+local panelHooked = {}
+local function PanelAboveOverlayShown()
+    for _, name in ipairs(PANEL_GLOBALS) do
+        local panel = _G[name]
+        if panel and panel.IsShown and panel:IsShown() then
+            return true
+        end
+    end
+    return false
+end
+-- While such a panel is up, the overlay stops eating mouse and
+-- wheel so its buttons (e.g. ACP ReloadUI) work even where the
+-- closed bags window sits underneath. The overlay frame itself
+-- is insecure, so toggling its mouse is safe in combat.
+local function SyncOverlayMouse(overlay)
+    local blocked = PanelAboveOverlayShown()
+    overlay:EnableMouse(not blocked)
+    overlay:EnableMouseWheel(not blocked)
+end
+local function HookPanelsForOverlay(overlay)
+    for _, name in ipairs(PANEL_GLOBALS) do
+        local panel = _G[name]
+        if panel and panel.HookScript and not panelHooked[name] then
+            panelHooked[name] = true
+            panel:HookScript("OnShow", function()
+                if overlay:IsShown() then
+                    SyncOverlayMouse(overlay)
+                end
+            end)
+            panel:HookScript("OnHide", function()
+                if overlay:IsShown() then
+                    SyncOverlayMouse(overlay)
+                end
+            end)
+        end
+    end
+end
+
 -- Position a window's invisible click overlay over its rect and
 -- show it. Children keep their own mouse state (the secure slot
 -- buttons included), so without this an alpha-0 window would
@@ -287,12 +333,14 @@ local function ShowOverlay(window)
             left * scale, bottom * scale)
         overlay:SetWidth(window:GetWidth() * scale)
         overlay:SetHeight(window:GetHeight() * scale)
-        -- Just above the window (and its slot buttons), not at a
-        -- blanket level 200: panels in higher strata (DIALOG,
-        -- e.g. Addon Control) stay clickable over the closed
-        -- window's rect, and same-strata panels need less level
-        -- to win. The overlay itself is invisible (no texture).
+        -- Just above the window (and its slot buttons) in the
+        -- same MEDIUM strata, not at a blanket level 200:
+        -- panels in HIGH/DIALOG strata (Addon Control, game
+        -- menu, tooltips) stay clickable over the closed
+        -- window's rect. The overlay itself is invisible.
         overlay:SetFrameLevel(window:GetFrameLevel() + 50)
+        HookPanelsForOverlay(overlay)
+        SyncOverlayMouse(overlay)
         overlay:Show()
     end
 end
@@ -413,7 +461,10 @@ end
 -- Invisible click blocker shown over a visually hidden window.
 local function CreateCombatOverlay(window)
     local overlay = CreateFrame("Frame", nil, UIParent)
-    overlay:SetFrameStrata("HIGH")
+    -- MEDIUM, like the windows and the default bags: HIGH and
+    -- DIALOG panels (Addon Control, game menu) render and click
+    -- above the closed window instead of being blocked by it.
+    overlay:SetFrameStrata("MEDIUM")
     overlay:SetFrameLevel(200)
     overlay:SetWidth(100)
     overlay:SetHeight(100)
@@ -422,6 +473,16 @@ local function CreateCombatOverlay(window)
     overlay:SetScript("OnMouseDown", function() end)
     overlay:SetScript("OnMouseUp", function() end)
     overlay:SetScript("OnMouseWheel", function() end)
+    -- Cheap safety net while shown: re-check for panels above
+    -- (covers ACP loading after us) a few times a second.
+    overlay.bfPoll = 0
+    overlay:SetScript("OnUpdate", function(self, elapsed)
+        self.bfPoll = self.bfPoll + elapsed
+        if self.bfPoll < 0.2 then return end
+        self.bfPoll = 0
+        HookPanelsForOverlay(self)
+        SyncOverlayMouse(self)
+    end)
     overlay:Hide()
     window.combatOverlay = overlay
 end
@@ -726,7 +787,7 @@ local function ButtonPreClick(self, mouseButton)
                 SplitContainerItem(bag, slot, splitCount)
             end
             OpenStackSplitFrame(count, self, "BOTTOMLEFT", "TOPLEFT")
-            -- The bags/bank windows are toplevel HIGH-strata frames,
+            -- The bags/bank windows are toplevel MEDIUM-strata frames,
             -- so clicking a slot raises them above the split dialog
             -- (which then opens BEHIND the window). Raise the dialog
             -- well above both windows every time it opens, and keep
@@ -1678,7 +1739,7 @@ local function CreateMainFrame()
     frame = CreateFrame("Frame", "BagForeverFrame", UIParent)
     frame:SetWidth(420)
     frame:SetHeight(400)
-    frame:SetFrameStrata("HIGH")
+    frame:SetFrameStrata("MEDIUM")
     frame:SetToplevel(true)
     frame:SetMovable(true)
     frame:EnableMouse(true)
@@ -1851,7 +1912,7 @@ local function CreateBankFrame()
     bankFrame = CreateFrame("Frame", "BagForeverBankFrame", UIParent)
     bankFrame:SetWidth(512)
     bankFrame:SetHeight(400)
-    bankFrame:SetFrameStrata("HIGH")
+    bankFrame:SetFrameStrata("MEDIUM")
     bankFrame:SetToplevel(true)
     bankFrame:SetMovable(true)
     bankFrame:EnableMouse(true)
