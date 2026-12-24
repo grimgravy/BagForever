@@ -1,4 +1,4 @@
--- BagForever: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.1: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -396,6 +396,14 @@ end
 -- bank) to match
 -- the current context: nil while a context window is open (so
 -- the secure handler does not equip/use), "item" otherwise.
+-- Alt+left-click equip is the secure alt-type1="item" action
+-- on equippable bag slots (overlay.bfAltEquip, set by
+-- UpdateButton), cleared in a context like type2, so it
+-- equips the exact slot through the secure handler instead
+-- of EquipItemByName by name (which since 3.3.0 only picks
+-- the item up onto the cursor in combat, and can pick a
+-- same-name copy out of combat). Explicit if/else for the
+-- nil branch, never a ternary (see RightClickType2).
 -- SetAttribute on secure buttons is protected in combat, so this
 -- is deferred under lockdown; the deferred run recomputes from
 -- the then-current context, so queued toggles cannot leave a
@@ -403,14 +411,17 @@ end
 local function ApplyRightClickMode()
     DeferOrRun(function()
         local mode = RightClickType2()
-        for _, button in ipairs(buttons) do
-            if button.secureOverlay then
-                button.secureOverlay:SetAttribute("type2", mode)
-            end
-        end
-        for _, button in ipairs(bankButtons) do
-            if button.secureOverlay then
-                button.secureOverlay:SetAttribute("type2", mode)
+        for _, store in ipairs({ buttons, bankButtons }) do
+            for _, button in ipairs(store) do
+                local overlay = button.secureOverlay
+                if overlay then
+                    overlay:SetAttribute("type2", mode)
+                    if mode == "item" and overlay.bfAltEquip then
+                        overlay:SetAttribute("alt-type1", "item")
+                    else
+                        overlay:SetAttribute("alt-type1", nil)
+                    end
+                end
             end
         end
     end)
@@ -440,8 +451,18 @@ local function SyncRightClickContexts()
         (MerchantFrame and MerchantFrame:IsShown()) or nil
     rightClickContext.bank =
         (bankOpen or (BankFrame and BankFrame:IsShown())) or nil
+    -- Mail is only a context on the Send Mail tab: that is
+    -- the only state where UseContainerItem attaches instead
+    -- of using/equipping (and the only mail exception to its
+    -- protected status). On the Inbox tab right-click must
+    -- stay the secure use, like the default bags, instead of
+    -- running insecure UseContainerItem and hitting the
+    -- blocked-action error on a usable item. Switching tabs
+    -- fires no event, but this re-derivation runs on hover
+    -- and before a click, so it settles before either.
     rightClickContext.mail =
-        (MailFrame and MailFrame:IsShown()) or nil
+        (MailFrame and MailFrame:IsShown()
+            and SendMailFrame and SendMailFrame:IsShown()) or nil
     rightClickContext.trade =
         (TradeFrame and TradeFrame:IsShown()) or nil
     rightClickContext.auction =
@@ -754,6 +775,9 @@ local function ShowWindow(window)
         end
         return
     end
+    -- Reopening cancels a real Hide queued for combat end
+    -- (e.g. bank Esc-closed in combat, then reopened).
+    pendingHide[window] = nil
     if visuallyHidden[window] then
         -- Still technically shown, just invisible: bring it
         -- straight back, even in combat.
@@ -781,6 +805,15 @@ local function ShowWindow(window)
 end
 
 local function HideWindow(window)
+    -- No tooltip/compare may outlive its window (closing via
+    -- B/Esc while hovering a slot fires no OnLeave in
+    -- combat-open mode, where the frame only fades).
+    if hoveredButton and hoveredButton.bfWindow == window then
+        hoveredButton = nil
+        GameTooltip:Hide()
+        HideCompareTooltips()
+        UpdateHoverCursor()
+    end
     if window == frame then
         bagsOpen = false
         if searchBox then searchBox:ClearFocus() end
@@ -1219,6 +1252,26 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
 
     local texture, count, locked, quality = GetContainerItemInfo(bag, slot)
     local link = GetContainerItemLink(bag, slot)
+    if overlay then
+        -- Alt+left secure equip (see ApplyRightClickMode):
+        -- equippable items in the bags only. Bank slots never
+        -- equip from the bank (the bank context clears the
+        -- attribute anyway; this also keeps a stale context
+        -- from withdrawing/equipping a bank item). The flag
+        -- updates even in the visual-only combat refresh;
+        -- the attribute itself is protected there and is
+        -- re-applied by ApplyRightClickMode at combat end.
+        overlay.bfAltEquip = bag >= 0 and bag <= 4 and link
+            and IsEquippableItem(link) or false
+        if not InCombatLockdown() then
+            if overlay.bfAltEquip
+                and not RightClickContextActive() then
+                overlay:SetAttribute("alt-type1", "item")
+            else
+                overlay:SetAttribute("alt-type1", nil)
+            end
+        end
+    end
 
     if texture then
         SetEmptySlotArt(button, false)
@@ -1325,7 +1378,9 @@ local function ButtonPreClick(self, mouseButton)
     -- at combat end). Slot data lives on the plain button.
     local plain = self.plainButton or self
     if not SlotWindowIsOpen(plain) then return end
-    if mouseButton == "RightButton" and not InCombatLockdown() then
+    if (mouseButton == "RightButton"
+        or (mouseButton == "LeftButton" and IsAltKeyDown()))
+        and not InCombatLockdown() then
         -- Self-heal a stuck context (missed MAIL_CLOSED /
         -- AUCTION_HOUSE_CLOSED / etc.) from the frames
         -- themselves, then make sure this button's secure
@@ -1345,6 +1400,12 @@ local function ButtonPreClick(self, mouseButton)
                 overlay:SetAttribute("slot", plain.slot)
             end
             overlay:SetAttribute("type2", RightClickType2())
+            if overlay.bfAltEquip
+                and not RightClickContextActive() then
+                overlay:SetAttribute("alt-type1", "item")
+            else
+                overlay:SetAttribute("alt-type1", nil)
+            end
         end
     end
     -- Shift+right-click is stack split (below), never item use
@@ -1362,6 +1423,7 @@ local function ButtonPreClick(self, mouseButton)
     local overlayType2 = plain.secureOverlay
         and plain.secureOverlay:GetAttribute("type2")
     if mouseButton == "RightButton" and not IsShiftKeyDown()
+        and not IsAltKeyDown() and not IsControlKeyDown()
         and (not RightClickContextActive()
             or overlayType2 ~= nil) then
         return
@@ -1453,40 +1515,60 @@ local function ButtonPreClick(self, mouseButton)
         return
     end
 
-    if IsAltKeyDown() and mouseButton == "LeftButton" then
-        -- Alt+click equips equippable items (swap with equipped),
-        -- when no merchant/bank/mail/trade context is open.
-        -- Stackable non-equippables keep Alt split.
-        local link = GetContainerItemLink(bag, slot)
-        if link and IsEquippableItem(link)
-            and not RightClickContextActive() then
-            if InCombatLockdown() then
-                local equipLoc = select(9, GetItemInfo(link))
-                local weapon = equipLoc == "INVTYPE_WEAPON"
-                    or equipLoc == "INVTYPE_2HWEAPON"
-                    or equipLoc == "INVTYPE_WEAPONMAINHAND"
-                    or equipLoc == "INVTYPE_WEAPONOFFHAND"
-                    or equipLoc == "INVTYPE_SHIELD"
-                    or equipLoc == "INVTYPE_HOLDABLE"
-                    or equipLoc == "INVTYPE_RANGED"
-                    or equipLoc == "INVTYPE_RANGEDRIGHT"
-                    or equipLoc == "INVTYPE_THROWN"
-                    or equipLoc == "INVTYPE_RELIC"
-                if not weapon then
-                    Print("You cannot change armor in combat.")
+    if IsAltKeyDown() then
+        -- Alt+left-click equips an equippable bag item (swap
+        -- with equipped) when no merchant/bank/mail/trade
+        -- context is open. On the secure overlay that is the
+        -- alt-type1="item" action, which equips this exact
+        -- slot through the secure handler (weapons swap in
+        -- combat; armor is refused by the game there), so
+        -- PreClick stands aside for it. EquipItemByName is
+        -- only the plain-slot fallback out of combat: since
+        -- 3.3.0 it merely picks the item up onto the cursor
+        -- in combat instead of equipping it, and by name it
+        -- can equip a same-name copy, so it never runs in
+        -- combat or for a bank slot. Alt+right-click and
+        -- stackable non-equippables keep Alt split.
+        if mouseButton == "LeftButton" then
+            local link = GetContainerItemLink(bag, slot)
+            if link and bag >= 0 and bag <= 4
+                and IsEquippableItem(link)
+                and not RightClickContextActive() then
+                if self.plainButton
+                    and plain.secureOverlay
+                    and plain.secureOverlay:GetAttribute(
+                        "alt-type1") == "item" then
+                    return  -- secure handler equips it
+                end
+                if InCombatLockdown() then
+                    -- Plain slot while the overlay re-syncs:
+                    -- no secure handler behind this click yet.
+                    Print("Alt-equip waits until combat ends "
+                        .. "(secure slot re-sync).")
                     return
                 end
+                EquipItemByName(link)
+                return
             end
-            EquipItemByName(link)
-            return
         end
         if OpenSplit() then return end
+        if mouseButton == "RightButton" then
+            -- Alt+right on a single item does nothing (never
+            -- use/sell/attach it); the alt-type2 noop keeps
+            -- the secure handler out of it too.
+            return
+        end
     end
 
     if mouseButton == "RightButton" then
         -- Context right-click (sell/deposit/withdraw/attach).
         -- Modifier clicks above keep precedence (link, dress up,
-        -- split), as in the default bags.
+        -- split), as in the default bags. Without a context
+        -- this must never run: insecure UseContainerItem is
+        -- the blocked-action error on a usable item (plain
+        -- right-click already returned to the secure handler
+        -- above; this guards the modifier fall-throughs).
+        if not RightClickContextActive() then return end
         if not GetContainerItemLink(bag, slot) then return end
         if rightClickContext.auction then
             -- Auction house: do NOT call UseContainerItem here.
@@ -1557,7 +1639,12 @@ local function ButtonOnEnter(self)
         SyncRightClickContexts()
     end
     UpdateHoverCursor()
-    if not plain.bag then return end
+    if not plain.bag or not plain.link then
+        -- Empty slot: no blank tooltip box, no compare.
+        GameTooltip:Hide()
+        HideCompareTooltips()
+        return
+    end
     -- Anchor to the plain slot, which is always at the
     -- window's current position, even when the secure
     -- overlay has not caught up after a move in combat.
@@ -1679,6 +1766,18 @@ local function CreateSlotButton(parent, store, index)
     overlay:SetAttribute("alt-shift-type2", noop)
     overlay:SetAttribute("ctrl-shift-type2", noop)
     overlay:SetAttribute("alt-ctrl-shift-type2", noop)
+    -- Alt+right-click splits and Ctrl+right-click dresses up
+    -- in PreClick; without these noops they fell through to
+    -- type2 and used/equipped the item instead. Likewise
+    -- Shift/Ctrl+Alt+left-click copy/dress up in PreClick
+    -- and must not also run the alt-type1 secure equip
+    -- (modified attributes fall back to alt-type1).
+    overlay:SetAttribute("alt-type2", noop)
+    overlay:SetAttribute("ctrl-type2", noop)
+    overlay:SetAttribute("alt-ctrl-type2", noop)
+    overlay:SetAttribute("alt-shift-type1", noop)
+    overlay:SetAttribute("alt-ctrl-type1", noop)
+    overlay:SetAttribute("alt-ctrl-shift-type1", noop)
     local overlayHighlight = overlay:CreateTexture(nil,
         "HIGHLIGHT")
     overlayHighlight:SetAllPoints(overlay)
@@ -1810,6 +1909,11 @@ local function Refresh()
             end
         end
         UpdateHoverCursor()
+        if hoveredButton and hoveredButton.bfWindow == frame
+            and GameTooltip:IsShown()
+            and GameTooltip:GetOwner() == hoveredButton then
+            ButtonOnEnter(hoveredButton)
+        end
         return
     end
     if not frame then return end
@@ -1851,6 +1955,14 @@ local function Refresh()
     -- matched to the new rect.
     if not bagsOpen then SyncBagsWindow() end
     UpdateHoverCursor()
+    -- The hovered slot may have changed under the cursor
+    -- (sold, looted, sorted): refresh its tooltip/compare
+    -- instead of leaving the old item on screen.
+    if hoveredButton and hoveredButton.bfWindow == frame
+        and WindowIsOpen(frame) and GameTooltip:IsShown()
+        and GameTooltip:GetOwner() == hoveredButton then
+        ButtonOnEnter(hoveredButton)
+    end
 end
 
 -- Bank container (-1) plus the bank bags the player has purchased
@@ -1944,6 +2056,11 @@ local function RefreshBank()
             end
         end
         UpdateHoverCursor()
+        if hoveredButton and hoveredButton.bfWindow == bankFrame
+            and GameTooltip:IsShown()
+            and GameTooltip:GetOwner() == hoveredButton then
+            ButtonOnEnter(hoveredButton)
+        end
         return
     end
     if not bankFrame or not bankFrame:IsShown()
@@ -1961,6 +2078,11 @@ local function RefreshBank()
         .. "|cffaaaaaa" .. free .. "/" .. total .. " free slots|r")
     UpdateBankBagButtons()
     UpdateHoverCursor()
+    if hoveredButton and hoveredButton.bfWindow == bankFrame
+        and WindowIsOpen(bankFrame) and GameTooltip:IsShown()
+        and GameTooltip:GetOwner() == hoveredButton then
+        ButtonOnEnter(hoveredButton)
+    end
 end
 
 -- Sell grey (poor quality) items, one at a time, while at a merchant.
@@ -1979,10 +2101,16 @@ local function SellJunk()
         for slot = 1, size do
             local _, _, locked, quality, _, _, link =
                 GetContainerItemInfo(bag, slot)
+            local sellPrice
             if link then
                 quality = select(3, GetItemInfo(link))
+                sellPrice = select(11, GetItemInfo(link))
             end
-            if quality == 0 and not locked then
+            -- Grey but unsellable (no vendor price, e.g. a
+            -- grey quest item) would only draw a merchant
+            -- error per item; skip it.
+            if quality == 0 and not locked
+                and sellPrice and sellPrice > 0 then
                 sellQueue[#sellQueue + 1] = { bag = bag, slot = slot }
             end
         end
@@ -2308,10 +2436,13 @@ local function OnUpdate()
     -- re-check: the slot may have changed since queueing
     local _, _, locked, quality, _, _, link =
         GetContainerItemInfo(entry.bag, entry.slot)
+    local sellPrice
     if link then
         quality = select(3, GetItemInfo(link))
+        sellPrice = select(11, GetItemInfo(link))
     end
-    if quality == 0 and not locked then
+    if quality == 0 and not locked
+        and sellPrice and sellPrice > 0 then
         UseContainerItem(entry.bag, entry.slot)
     end
 end
@@ -2337,16 +2468,25 @@ local function RestorePosition()
 end
 
 local function SaveBankPosition()
+    -- Save the anchor like the Bags window: GetLeft/GetBottom
+    -- are screen coordinates, and feeding them back as
+    -- SetPoint offsets shifts the window by its scale on
+    -- every save/restore cycle when scale is not 1.
     local db = GetDB()
-    db.bankPoint = "BOTTOMLEFT"
-    db.bankX = bankFrame:GetLeft()
-    db.bankY = bankFrame:GetBottom()
+    local point, _, relativePoint, x, y = bankFrame:GetPoint()
+    db.bankPoint, db.bankRelPoint = point, relativePoint
+    db.bankX, db.bankY = x, y
 end
 
 local function RestoreBankPosition()
     local db = GetDB()
     bankFrame:ClearAllPoints()
-    if db.bankPoint then
+    if db.bankPoint and db.bankRelPoint then
+        bankFrame:SetPoint(db.bankPoint, UIParent, db.bankRelPoint,
+            db.bankX or 0, db.bankY or 0)
+    elseif db.bankPoint then
+        -- Legacy save (screen coordinates, pre-1.5.1): one
+        -- restore as before; the next drag re-saves anchored.
         bankFrame:SetPoint(db.bankPoint, UIParent, db.bankPoint,
             db.bankX or 0, db.bankY or 0)
     elseif frame then
@@ -2726,8 +2866,17 @@ local function CreateScrollArea(window, onDragStop)
             end
         end
         RegisterScrollBarChildren(scrollBar)
-        scrollBar:SetScript("OnValueChanged", function(_, value)
+        local resettingScrollBar = false
+        scrollBar:SetScript("OnValueChanged", function(self, value)
+            if resettingScrollBar then return end
             if InCombatLockdown() or not WindowIsOpen(window) then
+                -- Scrolling is blocked in combat (plain slots
+                -- must not slide away from their overlays);
+                -- snap the thumb back instead of leaving it
+                -- desynced from the grid until the next scroll.
+                resettingScrollBar = true
+                self:SetValue(scroll:GetVerticalScroll())
+                resettingScrollBar = false
                 return
             end
             scroll:SetVerticalScroll(value)
@@ -3083,11 +3232,31 @@ local function CreateBankFrame()
         if sortState and sortState.kind == "bank" then
             StopSort("Sort stopped.")
         end
+        if hoveredButton and hoveredButton.bfWindow == bankFrame then
+            hoveredButton = nil
+            GameTooltip:Hide()
+            HideCompareTooltips()
+        end
         -- closing our window (close button / Esc) ends the bank session;
-        -- when the game itself closes the bank, the flag stops a loop
+        -- when the game itself closes the bank, the flag stops a loop.
+        -- In default-bags mode the session belongs to the
+        -- restored Blizzard bank window, so never end it here
+        -- (toggling to default in combat hides this window at
+        -- combat end, after the default bank is restored).
         if bankOpen and not bankClosingFromEvent
-            and not InCombatLockdown() then
-            CloseBankFrame()
+            and not GetDB().useDefault then
+            if InCombatLockdown() then
+                -- Esc/external hide in combat really hid the
+                -- plain frame, but the session is still open
+                -- and right-click would keep depositing into
+                -- an invisible bank. Queue the real Hide for
+                -- combat end; its OnHide then ends the
+                -- session (reopening first cancels this in
+                -- ShowWindow).
+                pendingHide[bankFrame] = true
+            else
+                CloseBankFrame()
+            end
         end
     end)
     bankFrame:Hide()
@@ -3349,7 +3518,9 @@ loader:SetScript("OnEvent", function(_, event, ...)
         return
     end
     if event == "MAIL_SHOW" then
-        SetRightClickContext("mail", true)
+        -- Only the Send Mail tab is a context (see
+        -- SyncRightClickContexts); derive it from the frames.
+        SyncRightClickContexts()
         return
     end
     if event == "MAIL_CLOSED" then
@@ -3465,7 +3636,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
     if msg == "reset" then
         local db = GetDB()
         db.point, db.relativePoint, db.x, db.y, db.scale = nil, nil, nil, nil, nil
-        db.bankPoint, db.bankX, db.bankY = nil, nil, nil
+        db.bankPoint, db.bankRelPoint = nil, nil
+        db.bankX, db.bankY = nil, nil
         -- Plain windows: reset applies immediately, even in
         -- combat; secure overlays re-seat at combat end.
         frame:SetScale(1)

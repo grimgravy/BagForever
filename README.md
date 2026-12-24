@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.0
+Version: 1.5.1
 
 ## Install
 
@@ -49,8 +49,10 @@ Version: 1.5.0
   selected filter is outlined in gold; choices last for the
   session and are independent per window.
 - Left-click / drag to move items, right-click to use — or, while
-  a merchant, bank, mail, trade, auction house or guild bank
-  window is open, to sell / deposit / withdraw / attach the item
+  a merchant, bank, trade, auction house or guild bank window
+  is open, or on the Send Mail tab, to sell / deposit /
+  withdraw / attach the item like the default bags. On the
+  mail Inbox tab right-click uses/equips the item instead,
   like the default bags. At the auction house, right-click places
   the item into the create-auction slot (switching to the
   Auctions tab first if needed).
@@ -60,8 +62,12 @@ Version: 1.5.0
   on the Browse tab. Holding Shift while hovering an
   equippable item compares it with the equipped item(s),
   including the stat change if you equip it (green gains,
-  red losses). Ctrl-click to dress up,
-  Alt-click also splits a stack. Hover for the normal
+  red losses). Ctrl-click to dress up (either button),
+  Alt+right-click also splits a stack, and Alt+left-click
+  equips an equippable bag item through the secure slot
+  (the exact slot; weapons swap in combat) when no context
+  window is open; Alt+left-click on a stackable
+  non-equippable splits it instead. Hover for the normal
   item tooltip, with the default context cursors: the sell
   (coin bag) cursor over a sellable item at a merchant, and the
   inspect (magnifier) cursor while Ctrl is held over an
@@ -133,7 +139,9 @@ Version: 1.5.0
   container plus every purchased bank bag in the same grid style,
   with its own search box and free/total slot count.
 - Right-click moves an item between your bags and the bank;
-  drag, Shift+right-click split, Shift+left-click copy, Alt-click and tooltips work as in the bags.
+  drag, Shift+right-click split, Shift+left-click copy and
+  tooltips work as in the bags. Alt-click splits a bank
+  stack; it does not equip from the bank.
 - The row under the search box shows your seven bank bag slots:
   drop a bag onto an empty purchased slot to equip it there.
   Slots you have not bought yet are dark.
@@ -175,8 +183,9 @@ Version: 1.5.0
   consumables, quest items) do not trigger the "blocked from
   an action only available to the Blizzard UI" error, while
   the plain window itself opens, closes, drags and scales in
-  combat like Healium's frames. While a merchant, bank, mail,
-  trade, auction house or guild bank window is open, the
+  combat like Healium's frames. While a merchant, bank,
+  trade, auction house or guild bank window is open, or on
+  the Send Mail tab (the Inbox tab is not a context), the
   secure use action is switched off and right-click instead
   performs the context action (sell, deposit/withdraw,
   attach) via `UseContainerItem`, like the default bags —
@@ -250,7 +259,7 @@ Version: 1.5.0
   appears — check https://github.com/grimgravy/BagForever
   manually for updates.
 
-Alt+click an equippable item in the bags to equip/swap it;
+Alt+left-click an equippable item in the bags to equip/swap it;
 hold Shift while hovering to compare with the equipped
 item(s), including the stat change if you equip it (green
 gains, red losses). Shift+left-click still copies/links the
