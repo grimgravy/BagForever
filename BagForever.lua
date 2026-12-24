@@ -78,6 +78,16 @@ local pendingShow = {}
 local bagsOpen = false
 local bagsFrameHidden = false
 local bagsNeedsReshow = false
+-- Right-click context: while a merchant, bank, mail, trade,
+-- auction house or guild bank window is open, right-click must
+-- do the context action (sell, deposit/withdraw, attach) via
+-- UseContainerItem, like the default bags. The secure type2=
+-- "item" action instead uses/equips the item, ignoring the
+-- context, so type2 is cleared while any context is open and
+-- PreClick performs UseContainerItem insecurely (selling,
+-- depositing and attaching are not protected actions; item
+-- use/equip is, and that stays on the secure path otherwise).
+local rightClickContext = {}
 
 local function DeferOrRun(action)
     if InCombatLockdown() then
@@ -85,6 +95,57 @@ local function DeferOrRun(action)
     else
         action()
     end
+end
+
+local function RightClickContextActive()
+    for _, active in pairs(rightClickContext) do
+        if active then return true end
+    end
+    return false
+end
+
+-- Set type2 on every existing slot button (bags + bank) to match
+-- the current context: nil while a context window is open (so
+-- the secure handler does not equip/use), "item" otherwise.
+-- SetAttribute on secure buttons is protected in combat, so this
+-- is deferred under lockdown; the deferred run recomputes from
+-- the then-current context, so queued toggles cannot leave a
+-- stale mode behind.
+local function ApplyRightClickMode()
+    DeferOrRun(function()
+        local mode = RightClickContextActive() and nil or "item"
+        for _, button in ipairs(buttons) do
+            button:SetAttribute("type2", mode)
+        end
+        for _, button in ipairs(bankButtons) do
+            button:SetAttribute("type2", mode)
+        end
+    end)
+end
+
+local function SetRightClickContext(name, active)
+    rightClickContext[name] = active or nil
+    ApplyRightClickMode()
+end
+
+-- Re-derive the context from the frames themselves. Covers a
+-- /reload while a merchant/bank/etc. is open, when the open
+-- events do not fire again. AuctionFrame and GuildBankFrame are
+-- load-on-demand, hence the nil checks.
+local function SyncRightClickContexts()
+    rightClickContext.merchant =
+        (MerchantFrame and MerchantFrame:IsShown()) or nil
+    rightClickContext.bank =
+        (bankOpen or (BankFrame and BankFrame:IsShown())) or nil
+    rightClickContext.mail =
+        (MailFrame and MailFrame:IsShown()) or nil
+    rightClickContext.trade =
+        (TradeFrame and TradeFrame:IsShown()) or nil
+    rightClickContext.auction =
+        (AuctionFrame and AuctionFrame:IsShown()) or nil
+    rightClickContext.guildbank =
+        (GuildBankFrame and GuildBankFrame:IsShown()) or nil
+    ApplyRightClickMode()
 end
 
 -- Restore a visually hidden window to normal alpha and remove
@@ -416,11 +477,15 @@ end
 local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     button.bag = bag
     button.slot = slot
-    -- secure right-click use: type2/bag/slot attributes.
+    -- secure right-click use: type2/bag/slot attributes, except
+    -- while a merchant/bank/mail/trade/auction/guild-bank context
+    -- is open, where type2 stays nil so right-click performs the
+    -- context action in PreClick instead of equipping/using.
     -- Refresh() is deferred in combat, so this never runs under
     -- combat lockdown; the guard is belt and braces.
     if not InCombatLockdown() then
-        button:SetAttribute("type2", "item")
+        button:SetAttribute("type2",
+            RightClickContextActive() and nil or "item")
         button:SetAttribute("bag", bag)
         button:SetAttribute("slot", slot)
     end
@@ -508,12 +573,25 @@ end
 
 -- Runs before the secure click handler. Left click keeps the
 -- insecure interactions (pickup/drag, link, dress up, split -
--- none of them protected); right click does nothing here and is
--- performed by the secure handler from the type2/bag/slot
--- attributes, which is what makes item use, selling and
--- bag<->bank moves work without a blocked-action error.
+-- none of them protected). Right click normally does nothing
+-- here and is performed by the secure handler from the
+-- type2/bag/slot attributes, which is what makes item use work
+-- without a blocked-action error; but while a merchant, bank,
+-- mail, trade, auction or guild-bank context is open, type2 is
+-- cleared (see ApplyRightClickMode) and right-click performs
+-- UseContainerItem here instead, so it sells / deposits /
+-- withdraws / attaches like the default bags rather than
+-- equipping or using the item. Those context actions are not
+-- protected (the default UI calls UseContainerItem insecurely
+-- for them). If type2 is still "item" (context changed during
+-- combat, attribute update deferred), do nothing here so the
+-- click is not performed twice; the secure handler runs alone.
 local function ButtonPreClick(self, mouseButton)
-    if mouseButton == "RightButton" then return end
+    if mouseButton == "RightButton"
+        and (not RightClickContextActive()
+            or self:GetAttribute("type2") ~= nil) then
+        return
+    end
     local bag = self:GetAttribute("bag")
     local slot = self:GetAttribute("slot")
     if bag == nil then bag, slot = self.bag, self.slot end
@@ -541,6 +619,16 @@ local function ButtonPreClick(self, mouseButton)
             OpenStackSplitFrame(count, self, "BOTTOMLEFT", "TOPLEFT")
             return
         end
+    end
+
+    if mouseButton == "RightButton" then
+        -- Context right-click (sell/deposit/withdraw/attach).
+        -- Modifier clicks above keep precedence (link, dress up,
+        -- split), as in the default bags.
+        if GetContainerItemLink(bag, slot) then
+            UseContainerItem(bag, slot)
+        end
+        return
     end
 
     PickupContainerItem(bag, slot)
@@ -571,7 +659,8 @@ local function CreateSlotButton(parent, store, index)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
     button:SetAttribute("type1", nil)
-    button:SetAttribute("type2", "item")
+    button:SetAttribute("type2",
+        RightClickContextActive() and nil or "item")
     -- do not override OnClick: it belongs to the secure template
     button:SetScript("PreClick", ButtonPreClick)
     button:SetScript("OnDragStart", function(self)
@@ -1837,14 +1926,79 @@ loader:RegisterEvent("CHAT_MSG_ADDON")
 loader:RegisterEvent("PARTY_MEMBERS_CHANGED")
 loader:RegisterEvent("RAID_ROSTER_UPDATE")
 loader:RegisterEvent("GUILD_ROSTER_UPDATE")
+-- Right-click context windows (see rightClickContext above).
+loader:RegisterEvent("MERCHANT_SHOW")
+loader:RegisterEvent("MERCHANT_CLOSED")
+loader:RegisterEvent("BANKFRAME_OPENED")
+loader:RegisterEvent("BANKFRAME_CLOSED")
+loader:RegisterEvent("MAIL_SHOW")
+loader:RegisterEvent("MAIL_CLOSED")
+loader:RegisterEvent("TRADE_SHOW")
+loader:RegisterEvent("TRADE_CLOSED")
+loader:RegisterEvent("AUCTION_HOUSE_SHOW")
+loader:RegisterEvent("AUCTION_HOUSE_CLOSED")
+loader:RegisterEvent("GUILDBANKFRAME_OPENED")
+loader:RegisterEvent("GUILDBANKFRAME_CLOSED")
 loader:SetScript("OnEvent", function(_, event, ...)
     if event == "CHAT_MSG_ADDON" then
         local prefix, message, _, sender = ...
         OnAddonMessage(prefix, message, sender)
         return
     end
-    if event == "PLAYER_ENTERING_WORLD"
-        or event == "PARTY_MEMBERS_CHANGED"
+    if event == "MERCHANT_SHOW" then
+        SetRightClickContext("merchant", true)
+        return
+    end
+    if event == "MERCHANT_CLOSED" then
+        SetRightClickContext("merchant", false)
+        return
+    end
+    if event == "BANKFRAME_OPENED" then
+        SetRightClickContext("bank", true)
+        return
+    end
+    if event == "BANKFRAME_CLOSED" then
+        SetRightClickContext("bank", false)
+        return
+    end
+    if event == "MAIL_SHOW" then
+        SetRightClickContext("mail", true)
+        return
+    end
+    if event == "MAIL_CLOSED" then
+        SetRightClickContext("mail", false)
+        return
+    end
+    if event == "TRADE_SHOW" then
+        SetRightClickContext("trade", true)
+        return
+    end
+    if event == "TRADE_CLOSED" then
+        SetRightClickContext("trade", false)
+        return
+    end
+    if event == "AUCTION_HOUSE_SHOW" then
+        SetRightClickContext("auction", true)
+        return
+    end
+    if event == "AUCTION_HOUSE_CLOSED" then
+        SetRightClickContext("auction", false)
+        return
+    end
+    if event == "GUILDBANKFRAME_OPENED" then
+        SetRightClickContext("guildbank", true)
+        return
+    end
+    if event == "GUILDBANKFRAME_CLOSED" then
+        SetRightClickContext("guildbank", false)
+        return
+    end
+    if event == "PLAYER_ENTERING_WORLD" then
+        SyncRightClickContexts()
+        BroadcastVersion()
+        return
+    end
+    if event == "PARTY_MEMBERS_CHANGED"
         or event == "RAID_ROSTER_UPDATE"
         or event == "GUILD_ROSTER_UPDATE" then
         BroadcastVersion()
@@ -1892,6 +2046,7 @@ loader:SetScript("OnEvent", function(_, event, ...)
     CreateMainFrame()
     CreateBankFrame()
     InstallHooks()
+    SyncRightClickContexts()
     loader:UnregisterEvent("ADDON_LOADED")
 end)
 

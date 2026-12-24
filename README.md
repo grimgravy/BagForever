@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.3.0
+Version: 1.3.1
 
 ## Install
 
@@ -36,9 +36,12 @@ Version: 1.3.0
   lit. Click the active filter again (or All) to clear it. The
   selected filter is outlined in gold; choices last for the
   session and are independent per window.
-- Left-click / drag to move items, right-click to use (or sell at a
-  vendor), Shift-click to link in chat, Ctrl-click to dress up,
-  Alt-click to split a stack. Hover for the normal item tooltip.
+- Left-click / drag to move items, right-click to use — or, while
+  a merchant, bank, mail, trade, auction house or guild bank
+  window is open, to sell / deposit / withdraw / attach the item
+  like the default bags. Shift-click to link in chat, Ctrl-click
+  to dress up, Alt-click to split a stack. Hover for the normal
+  item tooltip.
 - Footer shows your gold and free/total slots.
 - **"Sell junk"** button: while a merchant window is open, sells all
   grey (poor quality) items one at a time.
@@ -92,10 +95,15 @@ Version: 1.3.0
   `PickupContainerItem`, `GetNumBankSlots`, etc.); no modern
   `C_Container` calls.
 - Item slots are secure buttons (`SecureActionButtonTemplate`):
-  right-click item use, selling and bag/bank moves run through
-  the secure path, so usable items (pets, consumables, quest
-  items) do not trigger the "blocked from an action only
-  available to the Blizzard UI" error. Secure frames cannot be
+  right-click item use runs through the secure path, so usable
+  items (pets, consumables, quest items) do not trigger the
+  "blocked from an action only available to the Blizzard UI"
+  error. While a merchant, bank, mail, trade, auction house or
+  guild bank window is open, the secure use action is switched
+  off and right-click instead performs the context action
+  (sell, deposit/withdraw, attach) via `UseContainerItem`, like
+  the default bags — those actions are not protected. Closing
+  the context window restores secure right-click use. Secure frames cannot be
   shown, hidden or reconfigured in combat, so the Bags window
   is always shown internally and opening/closing it only
   changes its transparency — B, the bag bar and the close
