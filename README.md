@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.4
+Version: 1.4.5
 
 ## Install
 
@@ -28,7 +28,9 @@ Version: 1.4.4
   clamped to the screen and the grid scrolls with the mouse wheel
   (the scrollbar only appears when the grid does not fit).
 - **Search box** at the top of each window: type part of an item
-  name and non-matching items dim out. Esc clears the search.
+  name and non-matching items dim out. A magnifying-glass icon
+  marks the box (click it to focus); the x button or Esc clears
+  the search.
 - **Quality and type filters** under the search box in both
   windows: quality (All, Poor, Common, Uncommon, Rare, Epic+) and
   type (All, Equip, Consum., Trade, Quest, Misc). Filters combine

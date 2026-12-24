@@ -1759,7 +1759,38 @@ local function CreateSearchBox(parent, onChanged)
     box:SetHeight(20)
     box:SetPoint("TOPLEFT", PADDING + 6, -38)
     box:SetAutoFocus(false)
+    -- Magnifying glass at the left inside the box; typed text
+    -- is inset so it never overlaps the icon. Spyglass item
+    -- icon: a plain 3.3.5 texture (the retail searchbox icon
+    -- texture does not exist in this client).
+    box:SetTextInsets(20, 18, 0, 0)
+    local icon = CreateFrame("Button", nil, box)
+    icon:SetSize(16, 16)
+    icon:SetPoint("LEFT", box, "LEFT", 2, 0)
+    local iconTex = icon:CreateTexture(nil, "OVERLAY")
+    iconTex:SetAllPoints(icon)
+    iconTex:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_02")
+    iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetScript("OnClick", function()
+        if WindowIsOpen(parent) then box:SetFocus() end
+    end)
+    RegisterMouseControl(parent, icon)
+    -- Clear (x) button at the right, only while text present.
+    local clear = CreateFrame("Button", nil, box)
+    clear:SetSize(14, 14)
+    clear:SetPoint("RIGHT", box, "RIGHT", -2, 0)
+    local clearTex = clear:CreateTexture(nil, "OVERLAY")
+    clearTex:SetAllPoints(clear)
+    clearTex:SetTexture("Interface\\RAIDFRAME\\ReadyCheck-NotReady")
+    clear:Hide()
+    clear:SetScript("OnClick", function()
+        if not WindowIsOpen(parent) then return end
+        box:SetText("")
+        box:SetFocus()
+    end)
+    RegisterMouseControl(parent, clear)
     box:SetScript("OnTextChanged", function(self)
+        if self:GetText() == "" then clear:Hide() else clear:Show() end
         onChanged(self:GetText():lower())
     end)
     box:SetScript("OnEscapePressed", function(self)
@@ -1772,7 +1803,7 @@ local function CreateSearchBox(parent, onChanged)
 
     RegisterMouseControl(parent, box)
     local label = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    label:SetPoint("LEFT", box, "LEFT", 4, 0)
+    label:SetPoint("LEFT", box, "LEFT", 22, 0)
     label:SetText("Search")
     box:SetScript("OnEditFocusGained", function(self)
         if not WindowIsOpen(parent) then
