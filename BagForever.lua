@@ -1,4 +1,4 @@
--- BagForever 1.5.6: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.7: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -27,7 +27,16 @@
 -- waiting for combat to end.
 
 local ADDON_NAME = "BagForever"
-local VERSION = GetAddOnMetadata(ADDON_NAME, "Version") or "?"
+-- Hardcoded on purpose: the title, /bagforever version,
+-- debug and the update broadcast must show the version of
+-- the code actually running. Reading it from the .toc
+-- (GetAddOnMetadata) showed a stale version whenever
+-- only the .lua was replaced and the old .toc stayed
+-- (photo: Bags v1.4.21 while running much newer code).
+-- Keep this, the .toc Version and the README in sync;
+-- /bagforever debug reports the .toc version too, so a
+-- stale .toc is visible instead of silently believed.
+local VERSION = "1.5.7"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -3816,6 +3825,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         end
         local sample = buttons[1] and buttons[1].secureOverlay
         Print("debug v" .. VERSION
+            .. " tocVersion=" .. tostring(
+                GetAddOnMetadata(ADDON_NAME, "Version"))
             .. " combatOpen=" .. tostring(CombatOpenEnabled())
             .. " bagsOpen=" .. tostring(bagsOpen)
             .. " shown=" .. tostring(frame and frame:IsShown())

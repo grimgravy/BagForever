@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.6
+Version: 1.5.7
 
 ## Install
 
@@ -309,3 +309,13 @@ item and Shift+right-click still splits a stack.
   the row onto the first main-bank item slots.
   Clicking/dragging that row also picked up those
   items instead of the bags; both are fixed.
+- 1.5.7: the version in the Bags title (and in
+  /bagforever version, debug and the update broadcast)
+  is now hardcoded in the code instead of read from
+  the .toc, so it always shows the version actually
+  running -- replacing only BagForever.lua used to
+  leave a stale .toc version in the title (seen as
+  "Bags v1.4.21" on much newer code). /bagforever
+  debug also prints tocVersion= so a stale .toc is
+  visible. Replace BagForever.lua AND BagForever.toc
+  (keep the media folder) and /reload.
