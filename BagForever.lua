@@ -1,4 +1,4 @@
--- BagForever 1.5.2: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.3: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -1473,9 +1473,23 @@ local function ButtonPreClick(self, mouseButton)
 
     if IsShiftKeyDown() and plain.link then
         if mouseButton == "RightButton" then
-            -- Shift+right-click divides the stack. A single
-            -- item does nothing (never use/sell/attach it).
-            OpenSplit()
+            -- Shift+right-click divides the stack (Alan's
+            -- rule). A single item in the bags instead opens
+            -- the gem socketing window, like the default
+            -- bags (SocketContainerItem is the 3.3.5 API; an
+            -- item with no sockets opens nothing, and it is
+            -- never used/sold/attached -- the shift-type2
+            -- noops keep the secure handler out of it).
+            -- Bank slots keep the old behaviour (split only):
+            -- the default bank does not socket from there.
+            if not OpenSplit() and bag >= 0 and bag <= 4
+                and SocketContainerItem then
+                if InCombatLockdown() then
+                    Print("You cannot socket gems in combat.")
+                else
+                    SocketContainerItem(bag, slot)
+                end
+            end
             return
         end
         -- Shift+left-click copies the item: link into chat

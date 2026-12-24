@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.2
+Version: 1.5.3
 
 ## Install
 
@@ -56,7 +56,10 @@ Version: 1.5.2
   like the default bags. At the auction house, right-click places
   the item into the create-auction slot (switching to the
   Auctions tab first if needed).
-  Shift+right-click splits a stack; Shift+left-click copies
+  Shift+right-click splits a stack, or on a single bag item
+  opens the gem socketing window like the default bags
+  (no sockets opens nothing; blocked in combat; bank slots
+  only split); Shift+left-click copies
   the item -- linking it in chat while the chat edit box is
   open, or filling the auction search box with the item name
   on the Browse tab. Holding Shift while hovering an
@@ -139,7 +142,8 @@ Version: 1.5.2
   container plus every purchased bank bag in the same grid style,
   with its own search box and free/total slot count.
 - Right-click moves an item between your bags and the bank;
-  drag, Shift+right-click split, Shift+left-click copy and
+  drag, Shift+right-click split (bank items do not socket
+  from the bank), Shift+left-click copy and
   tooltips work as in the bags. Alt-click splits a bank
   stack; it does not equip from the bank.
 - The row under the search box shows your seven bank bag slots:
@@ -268,3 +272,10 @@ item and Shift+right-click still splits a stack.
 - 1.5.2: fractional stat changes in the Shift comparison
   (weapon DPS) now show one decimal place, e.g.
   -67.1 Damage Per Second instead of -67.053558349609.
+- 1.5.3: Shift+right-click a single item in the bags now
+  opens the gem socketing window (SocketContainerItem),
+  like the default bags and CharForever's equipped items.
+  Stacks still split on Shift+right-click, bank slots only
+  split, socketing in combat is refused with a chat
+  message, and Shift+left-click copy/link plus Shift hover
+  compare are unchanged.
