@@ -196,7 +196,57 @@ local function UpdateHoverCursor()
     end
 end
 
+
+-- Alt-hover comparison: show equipped item(s) for the hovered
+-- bag item in the ShoppingTooltip frames, like holding Alt in
+-- the default bags. Manual implementation (ShoppingTooltip_
+-- SetCompareItem is not relied on); guarded if frames missing.
+local EQUIP_SLOTS = {
+    INVTYPE_HEAD = {1}, INVTYPE_NECK = {2}, INVTYPE_SHOULDER = {3},
+    INVTYPE_BODY = {4}, INVTYPE_CHEST = {5}, INVTYPE_ROBE = {5},
+    INVTYPE_WAIST = {6}, INVTYPE_LEGS = {7}, INVTYPE_FEET = {8},
+    INVTYPE_WRIST = {9}, INVTYPE_HAND = {10},
+    INVTYPE_FINGER = {11, 12}, INVTYPE_TRINKET = {13, 14},
+    INVTYPE_CLOAK = {15}, INVTYPE_WEAPON = {16, 17},
+    INVTYPE_SHIELD = {17}, INVTYPE_2HWEAPON = {16},
+    INVTYPE_WEAPONMAINHAND = {16}, INVTYPE_WEAPONOFFHAND = {17},
+    INVTYPE_HOLDABLE = {17}, INVTYPE_RANGED = {18},
+    INVTYPE_RANGEDRIGHT = {18}, INVTYPE_THROWN = {18},
+    INVTYPE_RELIC = {18}, INVTYPE_TABARD = {19},
+}
+local function HideCompareTooltips()
+    if ShoppingTooltip1 then ShoppingTooltip1:Hide() end
+    if ShoppingTooltip2 then ShoppingTooltip2:Hide() end
+end
+local function ShowCompareTooltips(button)
+    HideCompareTooltips()
+    if not IsAltKeyDown() or not button or not button.link then return end
+    if not ShoppingTooltip1 then return end
+    local equipLoc = select(9, GetItemInfo(button.link))
+    local slots = equipLoc and EQUIP_SLOTS[equipLoc]
+    if not slots then return end
+    local shown = 0
+    for _, invSlot in ipairs(slots) do
+        if GetInventoryItemLink("player", invSlot) then
+            shown = shown + 1
+            local tip = shown == 1 and ShoppingTooltip1 or ShoppingTooltip2
+            if tip then
+                tip:SetOwner(GameTooltip, "ANCHOR_NONE")
+                if shown == 1 then
+                    tip:SetPoint("TOPRIGHT", GameTooltip, "TOPLEFT", -4, 0)
+                else
+                    tip:SetPoint("TOPRIGHT", ShoppingTooltip1, "TOPLEFT", -4, 0)
+                end
+                tip:SetInventoryItem("player", invSlot)
+                tip:AddLine("Currently Equipped", 0.5, 0.5, 0.5)
+                tip:Show()
+            end
+        end
+    end
+end
+
 local function ButtonOnLeave(self)
+    HideCompareTooltips()
     GameTooltip:Hide()
     if hoveredButton == self then
         hoveredButton = nil
@@ -1137,8 +1187,34 @@ local function ButtonPreClick(self, mouseButton)
         return
     end
 
-    if IsAltKeyDown() and OpenSplit() then
-        return
+    if IsAltKeyDown() and mouseButton == "LeftButton" then
+        -- Alt+click equips equippable items (swap with equipped),
+        -- when no merchant/bank/mail/trade context is open.
+        -- Stackable non-equippables keep Alt split.
+        local link = GetContainerItemLink(bag, slot)
+        if link and IsEquippableItem(link)
+            and not RightClickContextActive() then
+            if InCombatLockdown() then
+                local equipLoc = select(9, GetItemInfo(link))
+                local weapon = equipLoc == "INVTYPE_WEAPON"
+                    or equipLoc == "INVTYPE_2HWEAPON"
+                    or equipLoc == "INVTYPE_WEAPONMAINHAND"
+                    or equipLoc == "INVTYPE_WEAPONOFFHAND"
+                    or equipLoc == "INVTYPE_SHIELD"
+                    or equipLoc == "INVTYPE_HOLDABLE"
+                    or equipLoc == "INVTYPE_RANGED"
+                    or equipLoc == "INVTYPE_RANGEDRIGHT"
+                    or equipLoc == "INVTYPE_THROWN"
+                    or equipLoc == "INVTYPE_RELIC"
+                if not weapon then
+                    Print("You cannot change armor in combat.")
+                    return
+                end
+            end
+            EquipItemByName(link)
+            return
+        end
+        if OpenSplit() then return end
     end
 
     if mouseButton == "RightButton" then
@@ -1168,6 +1244,7 @@ local function ButtonOnEnter(self)
     GameTooltip:SetBagItem(self.bag, self.slot)
     AddQuantityTooltipLines(self.bag, self.slot)
     GameTooltip:Show()
+    ShowCompareTooltips(self)
 end
 
 local function CreateSlotButton(parent, store, index)
@@ -2696,6 +2773,11 @@ loader:RegisterEvent("MODIFIER_STATE_CHANGED")
 loader:SetScript("OnEvent", function(_, event, ...)
     if event == "MODIFIER_STATE_CHANGED" then
         UpdateHoverCursor()
+        if hoveredButton and SlotWindowIsOpen(hoveredButton) then
+            ShowCompareTooltips(hoveredButton)
+        else
+            HideCompareTooltips()
+        end
         return
     end
     if event == "CHAT_MSG_ADDON" then

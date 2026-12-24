@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.14
+Version: 1.4.15
 
 ## Install
 
@@ -197,3 +197,6 @@ Version: 1.4.14
   If nobody around you runs a newer BagForever, no notice
   appears — check https://github.com/grimgravy/BagForever
   manually for updates.
+
+Alt+click an equippable item in the bags to equip/swap it;
+hold Alt while hovering to compare with the equipped item(s).
