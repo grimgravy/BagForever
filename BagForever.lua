@@ -101,6 +101,29 @@ local rightClickContext = {}
 local hoveredButton
 local cursorSetByUs = false
 
+-- Is the window a slot button belongs to actually open (not
+-- alpha-0 closed / visually hidden)? Slot buttons stay shown and
+-- mouse-enabled while closed so the window can open in combat,
+-- so every insecure slot interaction must check this: a left
+-- click that reaches an invisible slot (the closed-state overlay
+-- only swallows right clicks, see CreateCombatOverlay) must not
+-- pick up, split, link or dress up the item, and hover must not
+-- show a tooltip or context cursor for it.
+local function WindowIsOpen(window)
+    if not window then return true end
+    if frame and window == frame then return bagsOpen end
+    if bankFrame and window == bankFrame then
+        return bankFrame:IsShown()
+            and not visuallyHidden[bankFrame]
+    end
+    return true
+end
+
+local function SlotWindowIsOpen(button)
+    if not button then return false end
+    return WindowIsOpen(button.bfWindow)
+end
+
 local function UpdateHoverCursor()
     if GetCursorInfo() then
         -- Holding an item/spell/etc.: the game owns the cursor.
@@ -108,6 +131,10 @@ local function UpdateHoverCursor()
         return
     end
     local button = hoveredButton
+    if button and not SlotWindowIsOpen(button) then
+        hoveredButton = nil
+        button = nil
+    end
     local desired
     if button and button.bag and button.link then
         if IsControlKeyDown() then
@@ -258,11 +285,50 @@ end
 -- toggled), and the overlay is an insecure UIParent frame (never
 -- anchored to the protected window, which would make it
 -- protected too).
+-- Match a window's mouse state to its open state, so a closed
+-- (alpha-0) window does not eat clicks meant for players/the
+-- world behind it. Insecure header/footer controls (search box,
+-- filter/sort/sell/close/buy buttons, bank bag buttons,
+-- scrollbar) are not protected, so their mouse toggles
+-- immediately, even in combat. The window frame and scroll
+-- frame are parents of secure slot buttons, so toggling their
+-- mouse is protected in combat and deferred; the deferred run
+-- recomputes the open state, so queued toggles cannot leave a
+-- stale state. Consequence: closing in combat keeps the frame
+-- itself mouse-enabled until combat ends (the right-click-only
+-- overlay still guards the grid), and opening in combat leaves
+-- frame/scroll mouse off until combat ends -- slot and control
+-- children stay clickable either way, and frame dragging /
+-- grid scrolling are already blocked in combat.
+local function RegisterMouseControl(window, control)
+    if not window or not control then return end
+    window.bfMouseControls = window.bfMouseControls or {}
+    window.bfMouseControls[#window.bfMouseControls + 1] = control
+end
+
+local function SetWindowMouseState(window)
+    local open = WindowIsOpen(window)
+    if window.bfMouseControls then
+        for _, control in ipairs(window.bfMouseControls) do
+            control:EnableMouse(open)
+        end
+    end
+    DeferOrRun(function()
+        local nowOpen = WindowIsOpen(window)
+        window:EnableMouse(nowOpen)
+        if window.scroll then
+            window.scroll:EnableMouse(nowOpen)
+            window.scroll:EnableMouseWheel(nowOpen)
+        end
+    end)
+end
+
 local function RestoreVisual(window)
     visuallyHidden[window] = nil
     pendingHide[window] = nil
     window:SetAlpha(1)
     SetTextRegionsHidden(window, false)
+    SetWindowMouseState(window)
     if window.combatOverlay then
         window.combatOverlay:Hide()
     end
@@ -286,14 +352,17 @@ local function PanelAboveOverlayShown()
     end
     return false
 end
--- While such a panel is up, the overlay stops eating mouse and
--- wheel so its buttons (e.g. ACP ReloadUI) work even where the
--- closed bags window sits underneath. The overlay frame itself
--- is insecure, so toggling its mouse is safe in combat.
+-- While such a panel is up, the overlay stops eating mouse so
+-- its buttons (e.g. ACP ReloadUI) work even where the closed
+-- bags window sits underneath. The overlay frame itself is
+-- insecure, so toggling its mouse is safe in combat. The wheel
+-- is never eaten: over closed bags it must zoom the camera
+-- (grid scrolling only happens while open, when the overlay is
+-- hidden), so mouse wheel stays disabled on the overlay.
 local function SyncOverlayMouse(overlay)
     local blocked = PanelAboveOverlayShown()
     overlay:EnableMouse(not blocked)
-    overlay:EnableMouseWheel(not blocked)
+    overlay:EnableMouseWheel(false)
 end
 local function HookPanelsForOverlay(overlay)
     for _, name in ipairs(PANEL_GLOBALS) do
@@ -314,25 +383,55 @@ local function HookPanelsForOverlay(overlay)
     end
 end
 
--- Position a window's invisible click overlay over its rect and
--- show it. Children keep their own mouse state (the secure slot
--- buttons included), so without this an alpha-0 window would
--- still take clicks on invisible buttons. The overlay is an
+-- Position a window's invisible click overlay over its slot
+-- grid and show it. Children keep their own mouse state (the
+-- secure slot buttons included), so without this an alpha-0
+-- window would still take right clicks on invisible buttons and
+-- use the item. The overlay covers only the grid area (the
+-- scroll frame's visible rect, minus the scrollbar strip), not
+-- the header/footer, to keep the dead zone as small as
+-- possible; the insecure header/footer controls guard their own
+-- handlers against the closed state instead. The overlay is an
 -- insecure UIParent frame, so showing/moving it is safe in
 -- combat; the window itself cannot move or resize in combat, so
 -- the copied rect stays correct.
 local function ShowOverlay(window)
     local overlay = window.combatOverlay
     if not overlay then return end
-    local left, bottom = window:GetLeft(), window:GetBottom()
-    if left and bottom then
+    local scroll = window.scroll
+    local left, bottom, width, height
+    if scroll and scroll:GetLeft() and scroll:GetBottom()
+        and scroll:GetWidth() > 0 and scroll:GetHeight() > 0 then
+        left, bottom = scroll:GetLeft(), scroll:GetBottom()
+        width = scroll:GetWidth()
+        local child = window.scrollChild
+        if child and child:GetWidth() > 0 then
+            -- Exclude the scrollbar strip on the right.
+            width = math.min(width, child:GetWidth())
+        end
+        height = scroll:GetHeight()
+    else
+        -- Grid not laid out yet: fall back to the window rect
+        -- inset by padding, header and footer.
+        left, bottom = window:GetLeft(), window:GetBottom()
+        if left and bottom then
+            left = left + PADDING
+            bottom = bottom + FOOTER_HEIGHT + PADDING
+            width = window:GetWidth() - PADDING * 2
+            height = window:GetHeight()
+                - (window.bfHeaderHeight or HEADER_HEIGHT)
+                - FOOTER_HEIGHT - PADDING
+        end
+    end
+    if left and bottom and width and width > 0
+        and height and height > 0 then
         local scale = window:GetEffectiveScale()
             / UIParent:GetEffectiveScale()
         overlay:ClearAllPoints()
         overlay:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
             left * scale, bottom * scale)
-        overlay:SetWidth(window:GetWidth() * scale)
-        overlay:SetHeight(window:GetHeight() * scale)
+        overlay:SetWidth(width * scale)
+        overlay:SetHeight(height * scale)
         -- Just above the window (and its slot buttons) in the
         -- same MEDIUM strata, not at a blanket level 200:
         -- panels in HIGH/DIALOG strata (Addon Control, game
@@ -355,9 +454,11 @@ local function SyncBagsWindow()
     if bagsOpen then
         frame:SetAlpha(1)
         SetTextRegionsHidden(frame, false)
+        SetWindowMouseState(frame)
         if frame.combatOverlay then frame.combatOverlay:Hide() end
     else
         frame:SetAlpha(0)
+        SetWindowMouseState(frame)
         -- Coin texture escapes in the footer ignore frame alpha;
         -- hide text regions explicitly so nothing leaks.
         SetTextRegionsHidden(frame, true)
@@ -375,6 +476,7 @@ local function VisualHide(window)
     window:SetAlpha(0)
     -- Same coin-escape leak as Bags (bank "Buy slot" cost).
     SetTextRegionsHidden(window, true)
+    SetWindowMouseState(window)
     -- NOTE: no EnableMouse(false) here - on a window containing
     -- secure buttons that call is protected in combat and was
     -- the "Interface action failed because of an AddOn" error.
@@ -424,11 +526,13 @@ local function ShowWindow(window)
                 if pendingShow[window] then
                     pendingShow[window] = nil
                     window:Show()
+                    SetWindowMouseState(window)
                 end
             end
         end
     else
         window:Show()
+        SetWindowMouseState(window)
     end
 end
 
@@ -458,9 +562,21 @@ local function HideWindow(window)
     end
 end
 
--- Invisible click blocker shown over a visually hidden window.
+-- Invisible right-click blocker shown over a visually hidden
+-- window's slot grid. It is a Button registered ONLY for right
+-- clicks, with no OnMouseDown/OnMouseUp scripts, in the hope
+-- that left clicks fall through to the world (targeting a
+-- player behind the closed window) on the 3.3.5 client, which
+-- has no SetPassThroughButtons (added in 10.0). Whether an
+-- unregistered button still eats the click is client behavior
+-- we cannot verify from here; if left clicks still do not reach
+-- the world, the SlotWindowIsOpen guards at least keep them
+-- from touching invisible items. Right clicks are swallowed
+-- here so they cannot reach the secure slot buttons and use an
+-- invisible item. Mouse wheel is disabled so it zooms the
+-- camera over closed bags.
 local function CreateCombatOverlay(window)
-    local overlay = CreateFrame("Frame", nil, UIParent)
+    local overlay = CreateFrame("Button", nil, UIParent)
     -- MEDIUM, like the windows and the default bags: HIGH and
     -- DIALOG panels (Addon Control, game menu) render and click
     -- above the closed window instead of being blocked by it.
@@ -469,10 +585,9 @@ local function CreateCombatOverlay(window)
     overlay:SetWidth(100)
     overlay:SetHeight(100)
     overlay:EnableMouse(true)
-    overlay:EnableMouseWheel(true)
-    overlay:SetScript("OnMouseDown", function() end)
-    overlay:SetScript("OnMouseUp", function() end)
-    overlay:SetScript("OnMouseWheel", function() end)
+    overlay:EnableMouseWheel(false)
+    overlay:RegisterForClicks("RightButtonDown", "RightButtonUp")
+    overlay:SetScript("OnClick", function() end)
     -- Cheap safety net while shown: re-check for panels above
     -- (covers ACP loading after us) a few times a second.
     overlay.bfPoll = 0
@@ -764,6 +879,7 @@ end
 -- combat, attribute update deferred), do nothing here so the
 -- click is not performed twice; the secure handler runs alone.
 local function ButtonPreClick(self, mouseButton)
+    if not SlotWindowIsOpen(self) then return end
     if mouseButton == "RightButton"
         and (not RightClickContextActive()
             or self:GetAttribute("type2") ~= nil) then
@@ -846,6 +962,12 @@ local function ButtonPreClick(self, mouseButton)
 end
 
 local function ButtonOnEnter(self)
+    if not SlotWindowIsOpen(self) then
+        if hoveredButton == self then hoveredButton = nil end
+        GameTooltip:Hide()
+        UpdateHoverCursor()
+        return
+    end
     hoveredButton = self
     UpdateHoverCursor()
     if not self.bag then return end
@@ -858,6 +980,10 @@ local function CreateSlotButton(parent, store, index)
     local name = parent:GetName() .. "Slot" .. index
     local button = CreateFrame("Button", name, parent,
         "SecureActionButtonTemplate")
+    -- parent is the scroll child; its parent is the scroll
+    -- frame, whose parent is the window.
+    button.bfWindow = parent:GetParent()
+        and parent:GetParent():GetParent()
     button:SetWidth(SLOT_SIZE)
     button:SetHeight(SLOT_SIZE)
     button:SetBackdrop({
@@ -876,10 +1002,14 @@ local function CreateSlotButton(parent, store, index)
     -- do not override OnClick: it belongs to the secure template
     button:SetScript("PreClick", ButtonPreClick)
     button:SetScript("OnDragStart", function(self)
-        if self.bag then PickupContainerItem(self.bag, self.slot) end
+        if self.bag and SlotWindowIsOpen(self) then
+            PickupContainerItem(self.bag, self.slot)
+        end
     end)
     button:SetScript("OnReceiveDrag", function(self)
-        if self.bag then PickupContainerItem(self.bag, self.slot) end
+        if self.bag and SlotWindowIsOpen(self) then
+            PickupContainerItem(self.bag, self.slot)
+        end
     end)
     button:SetScript("OnEnter", ButtonOnEnter)
     button:SetScript("OnLeave", ButtonOnLeave)
@@ -951,6 +1081,7 @@ local function LayoutGrid(window, store, slots, text,
     window:SetWidth(width)
     window:SetHeight(height)
 
+    window.bfHeaderHeight = headerHeight
     local scroll = window.scroll
     scroll:ClearAllPoints()
     scroll:SetPoint("TOPLEFT", window, "TOPLEFT", PADDING, -headerHeight)
@@ -1578,10 +1709,17 @@ local function CreateSearchBox(parent, onChanged)
         self:ClearFocus()
     end)
 
+    RegisterMouseControl(parent, box)
     local label = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     label:SetPoint("LEFT", box, "LEFT", 4, 0)
     label:SetText("Search")
-    box:SetScript("OnEditFocusGained", function() label:Hide() end)
+    box:SetScript("OnEditFocusGained", function(self)
+        if not WindowIsOpen(parent) then
+            self:ClearFocus()
+            return
+        end
+        label:Hide()
+    end)
     box:SetScript("OnEditFocusLost", function(self)
         if self:GetText() == "" then label:Show() end
     end)
@@ -1660,6 +1798,7 @@ local function CreateFilterButtons(parent, filter, onChanged)
             button:SetBackdropColor(0.08, 0.08, 0.08, 1)
             button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
             button.filterValue = def.value
+            RegisterMouseControl(parent, button)
             local text = button:CreateFontString(nil, "OVERLAY",
                 "GameFontNormalSmall")
             text:SetPoint("CENTER", 0, 0)
@@ -1671,6 +1810,7 @@ local function CreateFilterButtons(parent, filter, onChanged)
                 end
             end
             button:SetScript("OnClick", function()
+                if not WindowIsOpen(parent) then return end
                 if filter[group.key] == def.value then
                     filter[group.key] = nil
                 else
@@ -1704,6 +1844,7 @@ local function CreateScrollArea(window, onDragStop)
     -- go through it) and only scroll out of combat.
     local scrollBar = _G[scroll:GetName() .. "ScrollBar"]
     if scrollBar then
+        RegisterMouseControl(window, scrollBar)
         scrollBar:SetScript("OnValueChanged", function(_, value)
             if InCombatLockdown() then return end
             scroll:SetVerticalScroll(value)
@@ -1720,7 +1861,9 @@ local function CreateScrollArea(window, onDragStop)
     -- Dragging from empty grid space moves the window.
     scroll:RegisterForDrag("LeftButton")
     scroll:SetScript("OnDragStart", function()
-        if not InCombatLockdown() then window:StartMoving() end
+        if not InCombatLockdown() and WindowIsOpen(window) then
+            window:StartMoving()
+        end
     end)
     scroll:SetScript("OnDragStop", function()
         -- combat may have started mid-drag; StopMovingOrSizing on
@@ -1745,7 +1888,9 @@ local function CreateMainFrame()
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", function(self)
-        if not InCombatLockdown() then self:StartMoving() end
+        if not InCombatLockdown() and bagsOpen then
+            self:StartMoving()
+        end
     end)
     frame:SetScript("OnDragStop", function(self)
         DeferOrRun(function()
@@ -1792,6 +1937,7 @@ local function CreateMainFrame()
 
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)
+    RegisterMouseControl(frame, close)
     close:SetScript("OnClick", function() HideWindow(frame) end)
 
     CreateScrollArea(frame, SavePosition)
@@ -1811,14 +1957,20 @@ local function CreateMainFrame()
     junkButton:SetHeight(20)
     junkButton:SetPoint("BOTTOMRIGHT", -PADDING, 10)
     junkButton:SetText("Sell junk")
-    junkButton:SetScript("OnClick", SellJunk)
+    RegisterMouseControl(frame, junkButton)
+    junkButton:SetScript("OnClick", function()
+        if bagsOpen then SellJunk() end
+    end)
 
     sortButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     sortButton:SetWidth(52)
     sortButton:SetHeight(20)
     sortButton:SetPoint("RIGHT", junkButton, "LEFT", -4, 0)
     sortButton:SetText("Sort")
-    sortButton:SetScript("OnClick", function() StartSort("bags") end)
+    RegisterMouseControl(frame, sortButton)
+    sortButton:SetScript("OnClick", function()
+        if bagsOpen then StartSort("bags") end
+    end)
 
     frame:RegisterEvent("BAG_UPDATE")
     frame:RegisterEvent("BAG_UPDATE_COOLDOWN")
@@ -1875,19 +2027,28 @@ local function CreateBankBagButton(index)
     button:SetBackdropBorderColor(0.2, 0.2, 0.2, 1)
     button:SetPoint("TOPLEFT", bankFrame, "TOPLEFT",
         PADDING + (index - 1) * 34, -(HEADER_HEIGHT + 2))
+    RegisterMouseControl(bankFrame, button)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
     button:SetScript("OnClick", function(self)
-        if self.invSlot then PickupInventoryItem(self.invSlot) end
+        if self.invSlot and WindowIsOpen(bankFrame) then
+            PickupInventoryItem(self.invSlot)
+        end
     end)
     button:SetScript("OnDragStart", function(self)
-        if self.invSlot then PickupInventoryItem(self.invSlot) end
+        if self.invSlot and WindowIsOpen(bankFrame) then
+            PickupInventoryItem(self.invSlot)
+        end
     end)
     button:SetScript("OnReceiveDrag", function(self)
-        if self.invSlot then PickupInventoryItem(self.invSlot) end
+        if self.invSlot and WindowIsOpen(bankFrame) then
+            PickupInventoryItem(self.invSlot)
+        end
     end)
     button:SetScript("OnEnter", function(self)
-        if not self.invSlot then return end
+        if not self.invSlot or not WindowIsOpen(bankFrame) then
+            return
+        end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if GetInventoryItemLink("player", self.invSlot) then
             GameTooltip:SetInventoryItem("player", self.invSlot)
@@ -1918,7 +2079,9 @@ local function CreateBankFrame()
     bankFrame:EnableMouse(true)
     bankFrame:RegisterForDrag("LeftButton")
     bankFrame:SetScript("OnDragStart", function(self)
-        if not InCombatLockdown() then self:StartMoving() end
+        if not InCombatLockdown() and WindowIsOpen(bankFrame) then
+            self:StartMoving()
+        end
     end)
     bankFrame:SetScript("OnDragStop", function(self)
         DeferOrRun(function()
@@ -1957,6 +2120,7 @@ local function CreateBankFrame()
 
     local close = CreateFrame("Button", nil, bankFrame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)
+    RegisterMouseControl(bankFrame, close)
     close:SetScript("OnClick", function() HideWindow(bankFrame) end)
 
     CreateScrollArea(bankFrame, SaveBankPosition)
@@ -1980,7 +2144,9 @@ local function CreateBankFrame()
     buySlotButton:SetHeight(20)
     buySlotButton:SetPoint("BOTTOMRIGHT", -PADDING, 10)
     buySlotButton:SetText("Buy slot")
+    RegisterMouseControl(bankFrame, buySlotButton)
     buySlotButton:SetScript("OnClick", function()
+        if not WindowIsOpen(bankFrame) then return end
         local purchased = GetNumBankSlots() or 0
         local cost = GetBankSlotCost(purchased) or 0
         local costText
@@ -1998,7 +2164,10 @@ local function CreateBankFrame()
     bankSortButton:SetHeight(20)
     bankSortButton:SetPoint("RIGHT", buySlotButton, "LEFT", -4, 0)
     bankSortButton:SetText("Sort")
-    bankSortButton:SetScript("OnClick", function() StartSort("bank") end)
+    RegisterMouseControl(bankFrame, bankSortButton)
+    bankSortButton:SetScript("OnClick", function()
+        if WindowIsOpen(bankFrame) then StartSort("bank") end
+    end)
 
     bankFrame:RegisterEvent("BANKFRAME_OPENED")
     bankFrame:RegisterEvent("BANKFRAME_CLOSED")

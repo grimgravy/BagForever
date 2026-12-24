@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.3.7
+Version: 1.3.8
 
 ## Install
 
@@ -119,10 +119,22 @@ Version: 1.3.7
   shows the last laid-out grid. Two caveats: Esc does not
   close the Bags window (an always-shown window in
   UISpecialFrames would swallow every Esc press, even while
-  closed), and while Bags is closed an invisible click
-  blocker covers exactly the window's rectangle so clicks
-  cannot hit invisible item buttons — park the window at a
-  screen edge if that area matters. The windows sit in the
+  closed), and while Bags is closed an invisible blocker
+  covers only the slot grid and swallows right clicks, so they
+  cannot hit invisible item buttons and use an item; it does
+  not register left clicks or the mouse wheel, so targeting
+  players/the world and camera zoom should pass through the
+  closed window's area (the 3.3.5 client has no click
+  pass-through API, so this relies on unregistered clicks
+  falling through). The closed window and its header/footer
+  controls also have their mouse disabled, so left clicks and
+  the wheel reach the world; toggling the frame's own mouse is
+  protected in combat, so closing during combat only fully
+  releases clicks when combat ends — if left clicks still do
+  not reach players there, park the window at a screen edge. Invisible slot and
+  header/footer controls also guard their own handlers while
+  closed, so a click that does reach them cannot pick up, split
+  or sell anything. The windows sit in the
   MEDIUM strata like the default bags, and the blocker stops
   eating clicks while the game menu or Addon Control Panel is
   open, so panels above the closed window stay usable. Text regions are hidden
