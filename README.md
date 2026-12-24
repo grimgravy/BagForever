@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.3.2
+Version: 1.3.3
 
 ## Install
 
@@ -41,7 +41,10 @@ Version: 1.3.2
   window is open, to sell / deposit / withdraw / attach the item
   like the default bags. Shift-click to link in chat, Ctrl-click
   to dress up, Alt-click to split a stack. Hover for the normal
-  item tooltip.
+  item tooltip, with the default context cursors: the sell
+  (coin bag) cursor over a sellable item at a merchant, and the
+  inspect (magnifier) cursor while Ctrl is held over an
+  equippable item.
 - Footer shows your gold and free/total slots.
 - **"Sell junk"** button: while a merchant window is open, sells all
   grey (poor quality) items one at a time.

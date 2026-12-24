@@ -88,6 +88,62 @@ local bagsNeedsReshow = false
 -- depositing and attaching are not protected actions; item
 -- use/equip is, and that stays on the secure path otherwise).
 local rightClickContext = {}
+-- Context cursors, like the default bags: the sell (coin bag)
+-- cursor while hovering a sellable item at a merchant, and the
+-- inspect (magnifier) cursor while Ctrl is held over an
+-- equippable item (Ctrl-click dress-up). 3.3.5 has native API
+-- for both: ShowContainerSellCursor(bag, slot) and
+-- ShowInspectCursor(); there is no "SELL_CURSOR" SetCursor name.
+-- Bank/mail/trade/auction/guild-bank have no special hover
+-- cursor in the default UI, so none is invented here. Only a
+-- cursor we set ourselves is ever reset, so other UI cursors
+-- (repair, spell targeting, a held item) are left alone.
+local hoveredButton
+local cursorSetByUs = false
+
+local function UpdateHoverCursor()
+    if GetCursorInfo() then
+        -- Holding an item/spell/etc.: the game owns the cursor.
+        cursorSetByUs = false
+        return
+    end
+    local button = hoveredButton
+    local desired
+    if button and button.bag and button.link then
+        if IsControlKeyDown() then
+            local equipLoc = select(9, GetItemInfo(button.link))
+            if equipLoc and equipLoc ~= "" then
+                desired = "inspect"
+            end
+        end
+        if not desired and rightClickContext.merchant then
+            local _, _, locked =
+                GetContainerItemInfo(button.bag, button.slot)
+            local sellPrice = select(11, GetItemInfo(button.link))
+            if not locked and sellPrice and sellPrice > 0 then
+                desired = "sell"
+            end
+        end
+    end
+    if desired == "inspect" then
+        ShowInspectCursor()
+        cursorSetByUs = true
+    elseif desired == "sell" then
+        ShowContainerSellCursor(button.bag, button.slot)
+        cursorSetByUs = true
+    elseif cursorSetByUs then
+        ResetCursor()
+        cursorSetByUs = false
+    end
+end
+
+local function ButtonOnLeave(self)
+    GameTooltip:Hide()
+    if hoveredButton == self then
+        hoveredButton = nil
+    end
+    UpdateHoverCursor()
+end
 
 local function DeferOrRun(action)
     if InCombatLockdown() then
@@ -137,6 +193,7 @@ end
 local function SetRightClickContext(name, active)
     rightClickContext[name] = active or nil
     ApplyRightClickMode()
+    UpdateHoverCursor()
 end
 
 -- Re-derive the context from the frames themselves. Covers a
@@ -157,6 +214,7 @@ local function SyncRightClickContexts()
     rightClickContext.guildbank =
         (GuildBankFrame and GuildBankFrame:IsShown()) or nil
     ApplyRightClickMode()
+    UpdateHoverCursor()
 end
 
 -- Restore a visually hidden window to normal alpha and remove
@@ -645,6 +703,8 @@ local function ButtonPreClick(self, mouseButton)
 end
 
 local function ButtonOnEnter(self)
+    hoveredButton = self
+    UpdateHoverCursor()
     if not self.bag then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetBagItem(self.bag, self.slot)
@@ -679,7 +739,7 @@ local function CreateSlotButton(parent, store, index)
         if self.bag then PickupContainerItem(self.bag, self.slot) end
     end)
     button:SetScript("OnEnter", ButtonOnEnter)
-    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    button:SetScript("OnLeave", ButtonOnLeave)
 
     button.icon = button:CreateTexture(nil, "ARTWORK")
     button.icon:SetPoint("TOPLEFT", 3, -3)
@@ -798,6 +858,7 @@ local function Refresh()
                 end
             end
         end
+        UpdateHoverCursor()
         return
     end
     if not frame then return end
@@ -837,6 +898,7 @@ local function Refresh()
     -- Window may have resized; keep the closed-state overlay
     -- matched to the new rect.
     if not bagsOpen then SyncBagsWindow() end
+    UpdateHoverCursor()
 end
 
 -- Bank container (-1) plus the bank bags the player has purchased
@@ -924,6 +986,7 @@ local function RefreshBank()
                 end
             end
         end
+        UpdateHoverCursor()
         return
     end
     if not bankFrame or not bankFrame:IsShown()
@@ -939,6 +1002,7 @@ local function RefreshBank()
     bankFooterText:SetText("|cffaaaaaa" .. free .. "/" .. total
         .. " free slots|r")
     UpdateBankBagButtons()
+    UpdateHoverCursor()
 end
 
 -- Sell grey (poor quality) items, one at a time, while at a merchant.
@@ -1948,7 +2012,14 @@ loader:RegisterEvent("AUCTION_HOUSE_SHOW")
 loader:RegisterEvent("AUCTION_HOUSE_CLOSED")
 loader:RegisterEvent("GUILDBANKFRAME_OPENED")
 loader:RegisterEvent("GUILDBANKFRAME_CLOSED")
+-- Ctrl press/release while hovering a slot toggles the inspect
+-- cursor without needing mouse movement.
+loader:RegisterEvent("MODIFIER_STATE_CHANGED")
 loader:SetScript("OnEvent", function(_, event, ...)
+    if event == "MODIFIER_STATE_CHANGED" then
+        UpdateHoverCursor()
+        return
+    end
     if event == "CHAT_MSG_ADDON" then
         local prefix, message, _, sender = ...
         OnAddonMessage(prefix, message, sender)
