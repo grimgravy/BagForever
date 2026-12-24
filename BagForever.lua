@@ -1358,8 +1358,9 @@ local function Refresh()
     else
         moneyText = tostring(money)
     end
-    footerText:SetText(moneyText .. "   |cffaaaaaa"
-        .. free .. "/" .. total .. " free slots|r")
+    footerText:SetText(moneyText .. "   "
+        .. "|TInterface\\AddOns\\BagForever\\media\\slots:14:14|t "
+        .. "|cffaaaaaa" .. free .. "/" .. total .. " free slots|r")
 
     if sortState then
         junkButton:Disable()
@@ -1475,8 +1476,9 @@ local function RefreshBank()
     bankSearchBox:SetWidth(width - PADDING * 2 - 24)
     LayoutFilterButtons(bankFilter, width)
 
-    bankFooterText:SetText("|cffaaaaaa" .. free .. "/" .. total
-        .. " free slots|r")
+    bankFooterText:SetText(
+        "|TInterface\\AddOns\\BagForever\\media\\slots:14:14|t "
+        .. "|cffaaaaaa" .. free .. "/" .. total .. " free slots|r")
     UpdateBankBagButtons()
     UpdateHoverCursor()
 end
@@ -2005,13 +2007,15 @@ local QUALITY_FILTERS = {
     { label = "Rare", value = 3 },
     { label = "Epic+", value = 4 },
 }
+-- Type filters carry a gold FontAwesome icon (media/*.tga):
+-- shield, flask, cubes, file-text, ellipsis. All has none.
 local TYPE_FILTERS = {
     { label = "All", value = nil },
-    { label = "Equip", value = 1 },
-    { label = "Consum.", value = 2 },
-    { label = "Trade", value = 3 },
-    { label = "Quest", value = 4 },
-    { label = "Misc", value = 5 },
+    { label = "Equip", value = 1, icon = "equip" },
+    { label = "Consum.", value = 2, icon = "consum" },
+    { label = "Trade", value = 3, icon = "trade" },
+    { label = "Quest", value = 4, icon = "quest" },
+    { label = "Misc", value = 5, icon = "misc" },
 }
 local FILTER_ROW_Y = { quality = -62, category = -84 }
 
@@ -2022,9 +2026,11 @@ local function UpdateFilterButtons(filter)
             if filter[group] == button.filterValue then
                 button:SetBackdropBorderColor(1, 0.82, 0, 1)
                 button:SetBackdropColor(0.25, 0.2, 0.05, 1)
+                if button.iconTex then button.iconTex:SetAlpha(1) end
             else
                 button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
                 button:SetBackdropColor(0.08, 0.08, 0.08, 1)
+                if button.iconTex then button.iconTex:SetAlpha(0.45) end
             end
         end
     end
@@ -2071,7 +2077,19 @@ local function CreateFilterButtons(parent, filter, onChanged)
             RegisterMouseControl(parent, button)
             local text = button:CreateFontString(nil, "OVERLAY",
                 "GameFontNormalSmall")
-            text:SetPoint("CENTER", 0, 0)
+            if def.icon then
+                -- Child texture only, no mouse of its own:
+                -- the button's closed-state guard covers it.
+                local iconTex = button:CreateTexture(nil, "OVERLAY")
+                iconTex:SetSize(12, 12)
+                iconTex:SetPoint("LEFT", button, "LEFT", 4, 0)
+                iconTex:SetTexture(
+                    "Interface\\AddOns\\BagForever\\media\\" .. def.icon)
+                button.iconTex = iconTex
+                text:SetPoint("CENTER", 7, 0)
+            else
+                text:SetPoint("CENTER", 0, 0)
+            end
             text:SetText(def.label)
             if group.key == "quality" and def.value ~= nil then
                 local color = QUALITY_COLORS[def.value]
@@ -2165,16 +2183,17 @@ end
 
 local function CreateTitleBar(window, text, iconPath, withVersion)
     -- Circular icon, top-left, like the Forever "Mochila"
-    -- header: item icon inside the minimap tracking ring.
+    -- header: gold FontAwesome glyph (suitcase for Bags,
+    -- university for Bank) inside the minimap tracking ring.
+    -- The glyph texture is transparent, so no texcoord crop.
     local iconFrame = CreateFrame("Frame", nil, window)
     iconFrame:SetWidth(34)
     iconFrame:SetHeight(34)
     iconFrame:SetPoint("TOPLEFT", 6, -3)
     local icon = iconFrame:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("TOPLEFT", 5, -5)
-    icon:SetPoint("BOTTOMRIGHT", -5, 5)
+    icon:SetPoint("TOPLEFT", 8, -8)
+    icon:SetPoint("BOTTOMRIGHT", -8, 8)
     icon:SetTexture(iconPath)
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     local ring = iconFrame:CreateTexture(nil, "OVERLAY")
     ring:SetAllPoints(iconFrame)
     ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
@@ -2194,6 +2213,34 @@ local function CreateTitleBar(window, text, iconPath, withVersion)
         versionText:SetText("|cff888888v" .. VERSION .. "|r")
     end
     return title
+end
+
+-- Close button: UIPanelCloseButton behavior with the classic
+-- art replaced by a gold FontAwesome fa-times on a dark red
+-- backdrop, WoW Forever style.
+local function CreateCloseButton(window, onClick)
+    local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
+    close:SetWidth(24)
+    close:SetHeight(24)
+    close:SetPoint("TOPRIGHT", -6, -6)
+    close:SetNormalTexture(nil)
+    close:SetPushedTexture(nil)
+    close:SetDisabledTexture(nil)
+    close:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 10,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    close:SetBackdropColor(0.35, 0.06, 0.05, 1)
+    close:SetBackdropBorderColor(0.48, 0.38, 0.19, 1)
+    local icon = close:CreateTexture(nil, "OVERLAY")
+    icon:SetSize(14, 14)
+    icon:SetPoint("CENTER", 0, 0)
+    icon:SetTexture("Interface\\AddOns\\BagForever\\media\\close")
+    RegisterMouseControl(window, close)
+    close:SetScript("OnClick", onClick)
+    return close
 end
 
 local function CreateMainFrame()
@@ -2248,12 +2295,8 @@ local function CreateMainFrame()
     -- UISpecialFrames entry from here on.
 
     CreateTitleBar(frame, "Bags",
-        "Interface\\Icons\\INV_Misc_Bag_08", true)
-
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -4, -4)
-    RegisterMouseControl(frame, close)
-    close:SetScript("OnClick", function() HideWindow(frame) end)
+        "Interface\\AddOns\\BagForever\\media\\bag", true)
+    CreateCloseButton(frame, function() HideWindow(frame) end)
 
     CreateScrollArea(frame, SavePosition)
 
@@ -2433,12 +2476,8 @@ local function CreateBankFrame()
     table.insert(UISpecialFrames, "BagForeverBankFrame")
 
     CreateTitleBar(bankFrame, "Bank",
-        "Interface\\Icons\\INV_Misc_Coin_01", false)
-
-    local close = CreateFrame("Button", nil, bankFrame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -4, -4)
-    RegisterMouseControl(bankFrame, close)
-    close:SetScript("OnClick", function() HideWindow(bankFrame) end)
+        "Interface\\AddOns\\BagForever\\media\\bank", false)
+    CreateCloseButton(bankFrame, function() HideWindow(bankFrame) end)
 
     CreateScrollArea(bankFrame, SaveBankPosition)
 
