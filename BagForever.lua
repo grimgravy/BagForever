@@ -665,12 +665,37 @@ local function ButtonPreClick(self, mouseButton)
     if bag == nil then bag, slot = self.bag, self.slot end
     if not bag then return end
 
+    -- Stack split, like the default bags: Shift+left-click on a
+    -- stack opens the split dialog (Alt+click kept as an
+    -- alternative). OpenStackSplitFrame(maxStack, parent, anchor,
+    -- anchorTo) is the 3.3.5 FrameXML dialog; on confirm it calls
+    -- parent.SplitStack(splitCount), which our custom buttons must
+    -- provide (the default template does it for Blizzard buttons).
+    local function OpenSplit()
+        local _, count, locked = GetContainerItemInfo(bag, slot)
+        if count and count > 1 and not locked and OpenStackSplitFrame then
+            self.SplitStack = function(_, splitCount)
+                SplitContainerItem(bag, slot, splitCount)
+            end
+            OpenStackSplitFrame(count, self, "BOTTOMLEFT", "TOPLEFT")
+            return true
+        end
+        return false
+    end
+
     if IsShiftKeyDown() and self.link then
         local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
         if editBox then
             ChatEdit_InsertLink(self.link)
             return
         end
+        if mouseButton == "LeftButton" then
+            -- No chat focus: split the stack; a single item does
+            -- nothing (never pick the whole stack up on Shift).
+            OpenSplit()
+            return
+        end
+        -- Shift+right-click keeps the existing behavior below.
     end
 
     if IsControlKeyDown() and self.link then
@@ -678,15 +703,8 @@ local function ButtonPreClick(self, mouseButton)
         return
     end
 
-    if IsAltKeyDown() then
-        local _, count = GetContainerItemInfo(bag, slot)
-        if count and count > 1 and OpenStackSplitFrame then
-            self.SplitStack = function(_, splitCount)
-                SplitContainerItem(bag, slot, splitCount)
-            end
-            OpenStackSplitFrame(count, self, "BOTTOMLEFT", "TOPLEFT")
-            return
-        end
+    if IsAltKeyDown() and OpenSplit() then
+        return
     end
 
     if mouseButton == "RightButton" then
