@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.17
+Version: 1.4.18
 
 ## Install
 
@@ -51,7 +51,11 @@ Version: 1.4.17
 - Left-click / drag to move items, right-click to use — or, while
   a merchant, bank, mail, trade, auction house or guild bank
   window is open, to sell / deposit / withdraw / attach the item
-  like the default bags. Shift-click to split a stack (or link in chat
+  like the default bags. At the auction house, right-click places
+  the item into the create-auction slot (switching to the
+  Auctions tab first if needed), and Shift-click on the Browse
+  tab fills the auction search box with the item name.
+  Shift-click to split a stack (or link in chat
   while the chat edit box is open), Ctrl-click to dress up,
   Alt-click also splits a stack. Hover for the normal
   item tooltip, with the default context cursors: the sell

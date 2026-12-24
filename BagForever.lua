@@ -111,6 +111,10 @@ end
 -- PreClick performs UseContainerItem insecurely (selling,
 -- depositing and attaching are not protected actions; item
 -- use/equip is, and that stays on the secure path otherwise).
+-- Auction is the exception: UseContainerItem there is blocked
+-- from tainted code, so PreClick places the item into the
+-- create-auction slot with PickupContainerItem +
+-- ClickAuctionSellItemButton instead (see ButtonPreClick).
 local rightClickContext = {}
 -- Context cursors, like the default bags: the sell (coin bag)
 -- cursor while hovering a sellable item at a merchant, and the
@@ -1263,6 +1267,24 @@ local function ButtonPreClick(self, mouseButton)
             ChatEdit_InsertLink(self.link)
             return
         end
+        -- Shift-click with the auction Browse tab open fills the
+        -- auction search box with the item name, like the
+        -- default bags (ChatEdit_InsertLink does this for
+        -- Blizzard buttons; our buttons must do it themselves).
+        -- The 3.3.5 search edit box is the global BrowseName.
+        local browseName = BrowseName or AuctionFrameBrowseName
+        if browseName and AuctionFrame and AuctionFrame:IsShown()
+            and (not AuctionFrameBrowse
+                or AuctionFrameBrowse:IsShown()) then
+            local itemName = GetItemInfo(self.link)
+            if itemName then
+                browseName:SetText(itemName)
+                if browseName.SetFocus then
+                    browseName:SetFocus()
+                end
+                return
+            end
+        end
         if mouseButton == "LeftButton" then
             -- No chat focus: split the stack; a single item does
             -- nothing (never pick the whole stack up on Shift).
@@ -1311,9 +1333,45 @@ local function ButtonPreClick(self, mouseButton)
         -- Context right-click (sell/deposit/withdraw/attach).
         -- Modifier clicks above keep precedence (link, dress up,
         -- split), as in the default bags.
-        if GetContainerItemLink(bag, slot) then
-            UseContainerItem(bag, slot)
+        if not GetContainerItemLink(bag, slot) then return end
+        if rightClickContext.auction then
+            -- Auction house: do NOT call UseContainerItem here.
+            -- It is protected situationally -- with the auction
+            -- window open it tries to place/use the item and
+            -- the client blocks it from tainted addon code
+            -- ("BagForever has been blocked from an action only
+            -- available to the Blizzard UI"). Place the item
+            -- the way auction addons do instead: pick it up
+            -- and drop it into the create-auction slot with
+            -- ClickAuctionSellItemButton, neither of which is
+            -- protected. Switch to the Auctions tab first when
+            -- Browse/Bids is showing, so the sell slot is
+            -- visible, like right-clicking in the default bags.
+            if CursorHasItem and CursorHasItem() then return end
+            if AuctionFrameAuctions
+                and not AuctionFrameAuctions:IsShown()
+                and AuctionFrameTab3 then
+                pcall(function() AuctionFrameTab3:Click() end)
+            end
+            PickupContainerItem(bag, slot)
+            if CursorHasItem and CursorHasItem()
+                and ClickAuctionSellItemButton then
+                ClickAuctionSellItemButton()
+                if CursorHasItem() then
+                    -- A previous item was swapped out of the
+                    -- sell slot (or this item cannot be
+                    -- auctioned and was rejected): put whatever
+                    -- is on the cursor back into the bag slot
+                    -- it came from, which is now empty.
+                    PickupContainerItem(bag, slot)
+                    if CursorHasItem() and ClearCursor then
+                        ClearCursor()
+                    end
+                end
+            end
+            return
         end
+        UseContainerItem(bag, slot)
         return
     end
 
