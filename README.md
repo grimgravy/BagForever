@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.7
+Version: 1.4.8
 
 ## Install
 
@@ -23,7 +23,8 @@ Version: 1.4.7
 
 - One grid with every bag slot: icon, stack count, quality-colored
   border, cooldown spiral, locked items dimmed, `!` marker on quest
-  items, dark empty slots.
+  items, and empty slots in dark brown with a faint wing
+  emblem watermark, WoW Forever style.
 - Items are shown in a flat grid in bag order. Tall windows are
   clamped to the screen and the grid scrolls with the mouse wheel
   (the scrollbar only appears when the grid does not fit).

@@ -901,6 +901,64 @@ local function MatchesFilters(bag, slot, filter)
     return true
 end
 
+-- Empty-slot design (WoW Forever style): dark brown gradient
+-- with a faint wing emblem watermark in the center and a thin
+-- dark-gold border. The emblem is the Avenging Wrath wing icon
+-- (Spell_Holy_AvengineWrath, a stock 3.3.5 icon), desaturated
+-- and tinted brown at low alpha so it reads as a watermark.
+-- Shown only while the slot is empty; hidden under any item.
+local function CreateEmptySlotArt(button)
+    local bg = button:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+    bg:SetPoint("TOPLEFT", 2, -2)
+    bg:SetPoint("BOTTOMRIGHT", -2, 2)
+    -- vertical gradient: near-black brown at the bottom,
+    -- warmer dark brown at the top
+    if bg.SetGradientAlpha then
+        bg:SetGradientAlpha("VERTICAL",
+            0.03, 0.02, 0.01, 1,
+            0.17, 0.12, 0.07, 1)
+    else
+        bg:SetVertexColor(0.09, 0.06, 0.04, 1)
+    end
+    button.emptyBg = bg
+
+    local emblem = button:CreateTexture(nil, "ARTWORK")
+    emblem:SetTexture("Interface\\Icons\\Spell_Holy_AvengineWrath")
+    emblem:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local size = (button:GetWidth() or SLOT_SIZE) * 0.82
+    emblem:SetWidth(size)
+    emblem:SetHeight(size)
+    emblem:SetPoint("CENTER", 0, 0)
+    if emblem.SetDesaturated then
+        emblem:SetDesaturated(true)
+    end
+    emblem:SetVertexColor(0.62, 0.48, 0.30)
+    emblem:SetAlpha(0.20)
+    button.emptyEmblem = emblem
+end
+
+local function SetEmptySlotArt(button, isEmpty)
+    if button.emptyBg then
+        if isEmpty then button.emptyBg:Show()
+        else button.emptyBg:Hide() end
+    end
+    if button.emptyEmblem then
+        if isEmpty then
+            button.emptyEmblem:SetAlpha(0.20)
+            button.emptyEmblem:Show()
+        else
+            button.emptyEmblem:Hide()
+        end
+    end
+    if isEmpty then
+        button:SetBackdropColor(0.09, 0.06, 0.04, 1)
+        button:SetBackdropBorderColor(0.34, 0.27, 0.17, 1)
+    else
+        button:SetBackdropColor(0.08, 0.08, 0.08, 1)
+    end
+end
+
 local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     button.bag = bag
     button.slot = slot
@@ -920,6 +978,7 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     local link = GetContainerItemLink(bag, slot)
 
     if texture then
+        SetEmptySlotArt(button, false)
         button.icon:SetTexture(texture)
         button.icon:Show()
         if count and count > 1 then
@@ -980,6 +1039,7 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
             button.count:SetAlpha(1)
         end
     else
+        SetEmptySlotArt(button, true)
         button.icon:Hide()
         button.count:Hide()
         button.quest:Hide()
@@ -988,7 +1048,6 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
         else
             button.cooldown:Hide()
         end
-        button:SetBackdropBorderColor(0.2, 0.2, 0.2, 1)
     end
 
     button.link = link
@@ -1128,8 +1187,8 @@ local function CreateSlotButton(parent, store, index)
         edgeSize = 10,
         insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
-    button:SetBackdropColor(0.08, 0.08, 0.08, 1)
-    button:SetBackdropBorderColor(0.2, 0.2, 0.2, 1)
+    button:SetBackdropColor(0.09, 0.06, 0.04, 1)
+    button:SetBackdropBorderColor(0.34, 0.27, 0.17, 1)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
     local hitInset = WindowIsOpen(button.bfWindow) and 0 or 1000
@@ -1151,6 +1210,7 @@ local function CreateSlotButton(parent, store, index)
     button:SetScript("OnEnter", ButtonOnEnter)
     button:SetScript("OnLeave", ButtonOnLeave)
 
+    CreateEmptySlotArt(button)
     button.icon = button:CreateTexture(nil, "ARTWORK")
     button.icon:SetPoint("TOPLEFT", 3, -3)
     button.icon:SetPoint("BOTTOMRIGHT", -3, 3)
@@ -1335,6 +1395,7 @@ local function UpdateBankBagButtons()
         if i <= purchased then
             local texture = GetInventoryItemTexture("player", invSlot)
             if texture then
+                SetEmptySlotArt(button, false)
                 button.icon:SetTexture(texture)
                 button.icon:Show()
                 button.icon:SetDesaturated(false)
@@ -1347,11 +1408,15 @@ local function UpdateBankBagButtons()
                     button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
                 end
             else
+                SetEmptySlotArt(button, true)
                 button.icon:Hide()
-                button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
             end
             button:Enable()
         else
+            SetEmptySlotArt(button, true)
+            if button.emptyEmblem then
+                button.emptyEmblem:SetAlpha(0.08)
+            end
             button.icon:Hide()
             button:SetBackdropBorderColor(0.15, 0.15, 0.15, 1)
             button:Disable()
@@ -2220,8 +2285,8 @@ local function CreateBankBagButton(index)
         edgeSize = 10,
         insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
-    button:SetBackdropColor(0.08, 0.08, 0.08, 1)
-    button:SetBackdropBorderColor(0.2, 0.2, 0.2, 1)
+    button:SetBackdropColor(0.09, 0.06, 0.04, 1)
+    button:SetBackdropBorderColor(0.34, 0.27, 0.17, 1)
     button:SetPoint("TOPLEFT", bankFrame, "TOPLEFT",
         PADDING + (index - 1) * 34, -(HEADER_HEIGHT + 2))
     RegisterMouseControl(bankFrame, button)
@@ -2256,6 +2321,7 @@ local function CreateBankBagButton(index)
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    CreateEmptySlotArt(button)
     button.icon = button:CreateTexture(nil, "ARTWORK")
     button.icon:SetPoint("TOPLEFT", 3, -3)
     button.icon:SetPoint("BOTTOMRIGHT", -3, 3)
