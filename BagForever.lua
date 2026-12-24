@@ -2181,11 +2181,12 @@ local function ApplyWindowSkin(window)
     window:SetBackdropBorderColor(0.48, 0.38, 0.19, 1)
 end
 
-local function CreateTitleBar(window, text, iconPath, withVersion)
+local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon)
     -- Circular icon, top-left, like the Forever "Mochila"
-    -- header: gold FontAwesome glyph (suitcase for Bags,
-    -- university for Bank) inside the minimap tracking ring.
-    -- The glyph texture is transparent, so no texcoord crop.
+    -- header, inside the minimap tracking ring. Bags uses
+    -- the game's own backpack icon (cropped to hide the
+    -- square icon border); Bank keeps the transparent gold
+    -- FontAwesome university glyph, which needs no crop.
     local iconFrame = CreateFrame("Frame", nil, window)
     iconFrame:SetWidth(34)
     iconFrame:SetHeight(34)
@@ -2194,6 +2195,9 @@ local function CreateTitleBar(window, text, iconPath, withVersion)
     icon:SetPoint("TOPLEFT", 8, -8)
     icon:SetPoint("BOTTOMRIGHT", -8, 8)
     icon:SetTexture(iconPath)
+    if cropIcon then
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
     local ring = iconFrame:CreateTexture(nil, "OVERLAY")
     ring:SetAllPoints(iconFrame)
     ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
@@ -2295,7 +2299,7 @@ local function CreateMainFrame()
     -- UISpecialFrames entry from here on.
 
     CreateTitleBar(frame, "Bags",
-        "Interface\\AddOns\\BagForever\\media\\bag", true)
+        "Interface\\Icons\\INV_Misc_Bag_08", true, true)
     CreateCloseButton(frame, function() HideWindow(frame) end)
 
     CreateScrollArea(frame, SavePosition)

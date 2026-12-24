@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.13
+Version: 1.4.14
 
 ## Install
 
@@ -18,7 +18,7 @@ Version: 1.4.13
    `Interface/AddOns/BagForever/media/search.tga` (the media
    folder holds the gold FontAwesome icons: `search.tga`,
    `sort.tga`, `sell.tga`, `equip.tga`, `consum.tga`,
-   `trade.tga`, `quest.tga`, `misc.tga`, `bag.tga`,
+   `trade.tga`, `quest.tga`, `misc.tga`,
    `bank.tga`, `close.tga` and `slots.tga`).
 2. Log in (or `/reload` if you are already in game) and make sure
    BagForever is enabled on the character select AddOns list.
@@ -67,9 +67,9 @@ Version: 1.4.13
   appear after the first bank visit with this version (and
   can be stale if the bank changed since).
 - Dark modern frame like the WoW Forever bag: near-black brown
-  window, thin dark-gold edge, circular gold FontAwesome
-  suitcase icon and centered gold title (university icon on
-  the Bank window), and a gold FontAwesome x close button on
+  window, thin dark-gold edge, circular game backpack icon
+  and centered gold title (gold FontAwesome university icon
+  on the Bank window), and a gold FontAwesome x close button on
   dark red.
 - Footer shows your gold and free/total slots, marked with a
   gold FontAwesome grid icon.
