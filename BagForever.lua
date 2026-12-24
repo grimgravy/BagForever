@@ -8,7 +8,12 @@
 -- in combat. There is no invisible click blocker: slot hit
 -- rects shrink to nothing while closed (applied out of
 -- combat) so clicks reach creatures and other frames behind
--- it instead. The clean mode (/bagforever combatopen) really
+-- it instead. Both windows also sit in the BACKGROUND strata
+-- at frame level 1 and are not toplevel (see
+-- ApplyWindowLayering), below Healium and other unit frames,
+-- so healing frames stay visible and clickable above the
+-- bags even while the closed window is alpha 0 in combat.
+-- The clean mode (/bagforever combatopen) really
 -- shows/hides instead, at the cost of opening in combat
 -- waiting for combat to end.
 
@@ -1247,9 +1252,9 @@ local function ButtonPreClick(self, mouseButton)
                 SplitContainerItem(bag, slot, splitCount)
             end
             OpenStackSplitFrame(count, self, "BOTTOMLEFT", "TOPLEFT")
-            -- The bags/bank windows are toplevel MEDIUM-strata frames,
-            -- so clicking a slot raises them above the split dialog
-            -- (which then opens BEHIND the window). Raise the dialog
+            -- The bags/bank windows are BACKGROUND-strata frames
+            -- (below Healium/unit frames), so the split dialog
+            -- would already open above them. Raise the dialog
             -- well above both windows every time it opens, and keep
             -- it on screen for top-row items. Leaving it raised is
             -- harmless; it only shows for stack splits.
@@ -1476,6 +1481,7 @@ local function CreateSlotButton(parent, store, index)
     button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
     button.cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
+    button.cooldown:EnableMouse(false)
     button.cooldown:SetAllPoints(button.icon)
     button.cooldown:Hide()
 
@@ -2388,6 +2394,11 @@ local function CreateScrollArea(window, onDragStop)
         scroll)
     child:SetWidth(400)
     child:SetHeight(400)
+    -- The scroll child only positions the slot buttons; it
+    -- must never eat clicks itself (empty grid space drags
+    -- the window via the scroll frame, and a closed alpha-0
+    -- window must not block frames behind it).
+    child:EnableMouse(false)
     scroll:SetScrollChild(child)
     scroll:EnableMouseWheel(true)
     -- The template scrollbar would SetVerticalScroll on drag/click,
@@ -2397,13 +2408,30 @@ local function CreateScrollArea(window, onDragStop)
     local scrollBar = _G[scroll:GetName() .. "ScrollBar"]
     if scrollBar then
         RegisterMouseControl(window, scrollBar)
+        -- The scrollbar's up/down arrow buttons are children
+        -- with their own mouse state: disabling the scrollbar
+        -- alone would leave those two invisible buttons eating
+        -- clicks over Healium/other frames while the window is
+        -- closed at alpha 0, so register them (recursively)
+        -- as mouse controls too.
+        local function RegisterScrollBarChildren(parent)
+            for _, child in ipairs({ parent:GetChildren() }) do
+                RegisterMouseControl(window, child)
+                RegisterScrollBarChildren(child)
+            end
+        end
+        RegisterScrollBarChildren(scrollBar)
         scrollBar:SetScript("OnValueChanged", function(_, value)
-            if InCombatLockdown() then return end
+            if InCombatLockdown() or not WindowIsOpen(window) then
+                return
+            end
             scroll:SetVerticalScroll(value)
         end)
     end
     scroll:SetScript("OnMouseWheel", function(self, delta)
-        if InCombatLockdown() then return end
+        if InCombatLockdown() or not WindowIsOpen(window) then
+            return
+        end
         local maxScroll = math.max(0,
             child:GetHeight() - self:GetHeight())
         local value = self:GetVerticalScroll() - delta * (SLOT_SIZE + SLOT_GAP)
@@ -2431,6 +2459,30 @@ local function CreateScrollArea(window, onDragStop)
 end
 
 
+-- Window layering: BACKGROUND strata, frame level 1, not
+-- toplevel. Healium (and unit frames generally) live in the
+-- LOW strata; the old MEDIUM + toplevel windows were raised
+-- above them on every click and stayed in front, covering
+-- Healium's health bars and spell buttons and eating the
+-- clicks meant for them -- worst while closed at alpha 0 in
+-- combat-open mode during combat, when the mouse/hit-rect
+-- toggles that free the closed window are protected and
+-- deferred until combat ends. BACKGROUND is below LOW at
+-- any frame level, so Healium now always renders and clicks
+-- above the bags/bank, open or closed, in or out of combat.
+-- Tradeoff: where the bags overlap other LOW/MEDIUM UI
+-- (action bars, chat, character/merchant panels) that UI
+-- draws above the bags instead of the other way round;
+-- drag the bags clear of it. Set once at creation, out of
+-- combat, before any child (secure slot buttons included)
+-- exists, so no protected strata/level change is ever made
+-- under lockdown and children inherit the low strata.
+local function ApplyWindowLayering(window)
+    window:SetFrameStrata("BACKGROUND")
+    window:SetFrameLevel(1)
+    window:SetToplevel(false)
+end
+
 -- WoW Forever style skin: near-black brown window with a thin
 -- dark-gold edge instead of the classic stone dialog art,
 -- a circular icon at the top-left and a centered gold title.
@@ -2452,6 +2504,7 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon)
     -- square icon border); Bank keeps the transparent gold
     -- FontAwesome university glyph, which needs no crop.
     local iconFrame = CreateFrame("Frame", nil, window)
+    iconFrame:EnableMouse(false)
     iconFrame:SetWidth(34)
     iconFrame:SetHeight(34)
     iconFrame:SetPoint("TOPLEFT", 6, -3)
@@ -2516,8 +2569,7 @@ local function CreateMainFrame()
     frame = CreateFrame("Frame", "BagForeverFrame", UIParent)
     frame:SetWidth(420)
     frame:SetHeight(400)
-    frame:SetFrameStrata("MEDIUM")
-    frame:SetToplevel(true)
+    ApplyWindowLayering(frame)
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
@@ -2706,8 +2758,7 @@ local function CreateBankFrame()
     bankFrame = CreateFrame("Frame", "BagForeverBankFrame", UIParent)
     bankFrame:SetWidth(512)
     bankFrame:SetHeight(400)
-    bankFrame:SetFrameStrata("MEDIUM")
-    bankFrame:SetToplevel(true)
+    ApplyWindowLayering(bankFrame)
     bankFrame:SetMovable(true)
     bankFrame:EnableMouse(true)
     bankFrame:RegisterForDrag("LeftButton")
@@ -3197,6 +3248,12 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             .. " combatOpen=" .. tostring(CombatOpenEnabled())
             .. " bagsOpen=" .. tostring(bagsOpen)
             .. " shown=" .. tostring(frame and frame:IsShown())
+            .. " strata=" .. tostring(
+                frame and frame:GetFrameStrata())
+            .. " level=" .. tostring(
+                frame and frame:GetFrameLevel())
+            .. " alpha=" .. tostring(
+                frame and frame:GetAlpha())
             .. " context=" .. (#contexts > 0
                 and table.concat(contexts, ",") or "none")
             .. " merchantShown=" .. tostring(

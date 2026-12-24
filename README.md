@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.21
+Version: 1.4.22
 
 ## Install
 
@@ -101,6 +101,16 @@ Version: 1.4.21
   the window really hides when closed, with no invisible click
   area, and Esc closes it, but opening during combat waits
   until combat ends (see Notes).
+- The Bags and Bank windows sit in the **BACKGROUND strata
+  at frame level 1** and are not toplevel, below Healium and
+  other unit frames (which live in the LOW strata). Healium's
+  health bars and spell buttons therefore stay visible and
+  clickable above the bags — open or closed, including while
+  the closed bags are transparent during combat. The
+  tradeoff: where the bags overlap other UI (action bars,
+  chat, character or merchant panels), that UI draws above
+  the bags instead of the other way round, so drag the bags
+  clear of anything you need on top.
 - Bags open automatically when you talk to a merchant.
 
 ## Bank
@@ -187,7 +197,12 @@ Version: 1.4.21
     that a right click exactly on an invisible slot uses the
     item) until combat ends. Esc does not close Bags in
     combat-open mode (an always-shown window in
-    UISpecialFrames would swallow every Esc press).
+    UISpecialFrames would swallow every Esc press). The
+    BACKGROUND-strata layering (see Features) also covers
+    the in-combat gap: while the closed window is still
+    transparent-but-present until combat ends, Healium and
+    other LOW-strata unit frames are above it, so their
+    buttons receive the click first.
   Toggling the mode during combat applies when combat ends.
   Either way, structural grid refresh (layout, slot
   attributes), sorting and selling junk are deferred or
