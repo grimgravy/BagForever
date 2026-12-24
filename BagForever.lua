@@ -57,8 +57,9 @@ local deferredActions = {}
 local pendingRefresh = false
 local pendingBankRefresh = false
 -- Visual-hide state for closing a window during combat. The real
--- Hide() of a secure-parent window is protected in combat, but
--- SetAlpha/EnableMouse are not, so the window can disappear and
+-- Hide() of a secure-parent window is protected in combat, and so
+-- is EnableMouse on it, but SetAlpha is not, so the window can
+-- disappear (the overlay below absorbs clicks) and
 -- stop taking clicks immediately and be really hidden when combat
 -- ends. pendingShow tracks a Show queued for combat end so a
 -- second toggle can cancel it instead of queueing another Show.
@@ -74,16 +75,16 @@ local function DeferOrRun(action)
     end
 end
 
--- Restore a visually hidden window to normal alpha/mouse and
--- remove its click-blocking overlay. Safe in combat: none of
--- these calls are protected, and the overlay is an insecure
--- UIParent frame (never anchored to the protected window, which
--- would make it protected too).
+-- Restore a visually hidden window to normal alpha and remove
+-- its click-blocking overlay. Safe in combat: SetAlpha is not
+-- protected (EnableMouse on the window would be, so it is never
+-- toggled), and the overlay is an insecure UIParent frame (never
+-- anchored to the protected window, which would make it
+-- protected too).
 local function RestoreVisual(window)
     visuallyHidden[window] = nil
     pendingHide[window] = nil
     window:SetAlpha(1)
-    window:EnableMouse(true)
     if window.combatOverlay then
         window.combatOverlay:Hide()
     end
@@ -93,7 +94,10 @@ local function VisualHide(window)
     visuallyHidden[window] = true
     pendingHide[window] = true
     window:SetAlpha(0)
-    window:EnableMouse(false)
+    -- NOTE: no EnableMouse(false) here - on a window containing
+    -- secure buttons that call is protected in combat and was
+    -- the "Interface action failed because of an AddOn" error.
+    -- The overlay below absorbs clicks instead.
     -- Children keep their own mouse state (the secure slot
     -- buttons included), so an invisible overlay matching the
     -- window rect absorbs clicks/wheel instead of letting them
@@ -346,7 +350,7 @@ local function MatchesFilters(bag, slot, filter)
     return true
 end
 
-local function UpdateButton(button, bag, slot, text, filter)
+local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     button.bag = bag
     button.slot = slot
     -- secure right-click use: type2/bag/slot attributes.
@@ -393,7 +397,15 @@ local function UpdateButton(button, bag, slot, text, filter)
         local start, duration, enable = GetContainerItemCooldown(bag, slot)
         if start and start > 0 and duration > 0 and enable == 1 then
             button.cooldown:SetCooldown(start, duration)
-            button.cooldown:Show()
+            if visualOnly then
+                button.cooldown:SetAlpha(1)
+            else
+                button.cooldown:Show()
+            end
+        elseif visualOnly then
+            -- cooldown is a frame inside a secure button; toggling
+            -- its visibility in combat can be protected, alpha is not
+            button.cooldown:SetAlpha(0)
         else
             button.cooldown:Hide()
         end
@@ -417,12 +429,18 @@ local function UpdateButton(button, bag, slot, text, filter)
         button.icon:Hide()
         button.count:Hide()
         button.quest:Hide()
-        button.cooldown:Hide()
+        if visualOnly then
+            button.cooldown:SetAlpha(0)
+        else
+            button.cooldown:Hide()
+        end
         button:SetBackdropBorderColor(0.2, 0.2, 0.2, 1)
     end
 
     button.link = link
-    button:Show()
+    if not visualOnly then
+        button:Show()
+    end
 end
 
 -- Runs before the secure click handler. Left click keeps the
@@ -606,7 +624,19 @@ end
 
 local function Refresh()
     if InCombatLockdown() then
+        -- Structural refresh (layout, attributes, show/hide of
+        -- secure buttons) is protected in combat and is deferred;
+        -- only safe visuals (icon, count, border, cooldown, dim)
+        -- update now, so looting/cooldowns still show correctly.
         pendingRefresh = true
+        if frame and frame:IsShown() and not visuallyHidden[frame] then
+            for _, button in ipairs(buttons) do
+                if button.bag and button:IsShown() then
+                    UpdateButton(button, button.bag, button.slot,
+                        searchText, bagsFilter, true)
+                end
+            end
+        end
         return
     end
     if not frame or not frame:IsShown()
@@ -719,6 +749,15 @@ end
 local function RefreshBank()
     if InCombatLockdown() then
         pendingBankRefresh = true
+        if bankFrame and bankFrame:IsShown()
+            and not visuallyHidden[bankFrame] then
+            for _, button in ipairs(bankButtons) do
+                if button.bag and button:IsShown() then
+                    UpdateButton(button, button.bag, button.slot,
+                        bankSearchText, bankFilter, true)
+                end
+            end
+        end
         return
     end
     if not bankFrame or not bankFrame:IsShown()
@@ -828,10 +867,15 @@ end
 local function StopSort(msg)
     if not sortState then return end
     sortState = nil
-    if sortButton then sortButton:Enable() end
-    if bankSortButton then bankSortButton:Enable() end
-    if junkButton then junkButton:Enable() end
-    if buySlotButton then buySlotButton:Enable() end
+    -- Enable() on buttons anchored to a secure-parent window can
+    -- be protected in combat (sort stops when combat starts), so
+    -- re-enabling is deferred until combat ends.
+    DeferOrRun(function()
+        if sortButton then sortButton:Enable() end
+        if bankSortButton then bankSortButton:Enable() end
+        if junkButton then junkButton:Enable() end
+        if buySlotButton then buySlotButton:Enable() end
+    end)
     if msg then Print(msg) end
 end
 
@@ -1279,6 +1323,17 @@ local function CreateScrollArea(window, onDragStop)
     child:SetHeight(400)
     scroll:SetScrollChild(child)
     scroll:EnableMouseWheel(true)
+    -- The template scrollbar would SetVerticalScroll on drag/click,
+    -- moving the secure slot buttons inside: protected in combat.
+    -- Guard its OnValueChanged (thumb drag and arrow buttons both
+    -- go through it) and only scroll out of combat.
+    local scrollBar = _G[scroll:GetName() .. "ScrollBar"]
+    if scrollBar then
+        scrollBar:SetScript("OnValueChanged", function(_, value)
+            if InCombatLockdown() then return end
+            scroll:SetVerticalScroll(value)
+        end)
+    end
     scroll:SetScript("OnMouseWheel", function(self, delta)
         if InCombatLockdown() then return end
         local maxScroll = math.max(0,
@@ -1293,8 +1348,12 @@ local function CreateScrollArea(window, onDragStop)
         if not InCombatLockdown() then window:StartMoving() end
     end)
     scroll:SetScript("OnDragStop", function()
-        window:StopMovingOrSizing()
-        if onDragStop then onDragStop() end
+        -- combat may have started mid-drag; StopMovingOrSizing on
+        -- a secure-parent window is protected under lockdown
+        DeferOrRun(function()
+            window:StopMovingOrSizing()
+            if onDragStop then onDragStop() end
+        end)
     end)
     window.scroll = scroll
     window.scrollChild = child
@@ -1314,8 +1373,10 @@ local function CreateMainFrame()
         if not InCombatLockdown() then self:StartMoving() end
     end)
     frame:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        SavePosition()
+        DeferOrRun(function()
+            self:StopMovingOrSizing()
+            SavePosition()
+        end)
     end)
     frame:SetBackdrop({
         bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -1467,8 +1528,10 @@ local function CreateBankFrame()
         if not InCombatLockdown() then self:StartMoving() end
     end)
     bankFrame:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        SaveBankPosition()
+        DeferOrRun(function()
+            self:StopMovingOrSizing()
+            SaveBankPosition()
+        end)
     end)
     bankFrame:SetBackdrop({
         bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -1655,13 +1718,21 @@ local function InstallHooks()
 
     CloseAllBags = function()
         HideWindow(frame)
-        origCloseAllBags()
+        -- Hiding the default container frames from tainted code
+        -- during combat can trip the protected-action error;
+        -- they are not open while BagForever is in use anyway.
+        if InCombatLockdown() then
+            DeferOrRun(origCloseAllBags)
+        else
+            origCloseAllBags()
+        end
     end
 end
 
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("PLAYER_REGEN_ENABLED")
+loader:RegisterEvent("PLAYER_REGEN_DISABLED")
 loader:RegisterEvent("PLAYER_ENTERING_WORLD")
 loader:RegisterEvent("CHAT_MSG_ADDON")
 loader:RegisterEvent("PARTY_MEMBERS_CHANGED")
@@ -1678,6 +1749,18 @@ loader:SetScript("OnEvent", function(_, event, ...)
         or event == "RAID_ROSTER_UPDATE"
         or event == "GUILD_ROSTER_UPDATE" then
         BroadcastVersion()
+        return
+    end
+    if event == "PLAYER_REGEN_DISABLED" then
+        -- Entering combat: no protected calls here. Just drop
+        -- search focus (safe) and make sure a structural refresh
+        -- runs when combat ends if a window is open.
+        if searchBox then searchBox:ClearFocus() end
+        if bankSearchBox then bankSearchBox:ClearFocus() end
+        if frame and frame:IsShown() then pendingRefresh = true end
+        if bankFrame and bankFrame:IsShown() then
+            pendingBankRefresh = true
+        end
         return
     end
     local addonName = ...
