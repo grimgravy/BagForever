@@ -54,6 +54,15 @@ local sellTimer = 0
 local deferredActions = {}
 local pendingRefresh = false
 local pendingBankRefresh = false
+-- Visual-hide state for closing a window during combat. The real
+-- Hide() of a secure-parent window is protected in combat, but
+-- SetAlpha/EnableMouse are not, so the window can disappear and
+-- stop taking clicks immediately and be really hidden when combat
+-- ends. pendingShow tracks a Show queued for combat end so a
+-- second toggle can cancel it instead of queueing another Show.
+local visuallyHidden = {}
+local pendingHide = {}
+local pendingShow = {}
 
 local function DeferOrRun(action)
     if InCombatLockdown() then
@@ -63,12 +72,111 @@ local function DeferOrRun(action)
     end
 end
 
+-- Restore a visually hidden window to normal alpha/mouse and
+-- remove its click-blocking overlay. Safe in combat: none of
+-- these calls are protected, and the overlay is an insecure
+-- UIParent frame (never anchored to the protected window, which
+-- would make it protected too).
+local function RestoreVisual(window)
+    visuallyHidden[window] = nil
+    pendingHide[window] = nil
+    window:SetAlpha(1)
+    window:EnableMouse(true)
+    if window.combatOverlay then
+        window.combatOverlay:Hide()
+    end
+end
+
+local function VisualHide(window)
+    visuallyHidden[window] = true
+    pendingHide[window] = true
+    window:SetAlpha(0)
+    window:EnableMouse(false)
+    -- Children keep their own mouse state (the secure slot
+    -- buttons included), so an invisible overlay matching the
+    -- window rect absorbs clicks/wheel instead of letting them
+    -- hit invisible buttons. Its rect is copied now; the window
+    -- cannot move or resize during combat, so it stays correct.
+    local overlay = window.combatOverlay
+    if overlay then
+        local left, bottom = window:GetLeft(), window:GetBottom()
+        if left and bottom then
+            local scale = window:GetEffectiveScale()
+                / UIParent:GetEffectiveScale()
+            overlay:ClearAllPoints()
+            overlay:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
+                left * scale, bottom * scale)
+            overlay:SetWidth(window:GetWidth() * scale)
+            overlay:SetHeight(window:GetHeight() * scale)
+            overlay:Show()
+        end
+    end
+    if window == frame and searchBox then
+        searchBox:ClearFocus()
+    elseif window == bankFrame and bankSearchBox then
+        bankSearchBox:ClearFocus()
+    end
+    GameTooltip:Hide()
+end
+
 local function ShowWindow(window)
-    DeferOrRun(function() window:Show() end)
+    if visuallyHidden[window] then
+        -- Still technically shown, just invisible: bringing it
+        -- back needs no protected call, even in combat.
+        RestoreVisual(window)
+        return
+    end
+    if window:IsShown() then return end
+    if InCombatLockdown() then
+        -- A hidden secure-parent window cannot be shown in
+        -- combat at all; queue it, cancellable via HideWindow.
+        if not pendingShow[window] then
+            pendingShow[window] = true
+            deferredActions[#deferredActions + 1] = function()
+                if pendingShow[window] then
+                    pendingShow[window] = nil
+                    window:Show()
+                end
+            end
+        end
+    else
+        window:Show()
+    end
 end
 
 local function HideWindow(window)
-    DeferOrRun(function() window:Hide() end)
+    if pendingShow[window] then
+        pendingShow[window] = nil
+        return
+    end
+    if not window:IsShown() then
+        if visuallyHidden[window] then RestoreVisual(window) end
+        return
+    end
+    if InCombatLockdown() then
+        if not visuallyHidden[window] then
+            VisualHide(window)
+        end
+    else
+        if visuallyHidden[window] then RestoreVisual(window) end
+        window:Hide()
+    end
+end
+
+-- Invisible click blocker shown over a visually hidden window.
+local function CreateCombatOverlay(window)
+    local overlay = CreateFrame("Frame", nil, UIParent)
+    overlay:SetFrameStrata("DIALOG")
+    overlay:SetFrameLevel(200)
+    overlay:SetWidth(100)
+    overlay:SetHeight(100)
+    overlay:EnableMouse(true)
+    overlay:EnableMouseWheel(true)
+    overlay:SetScript("OnMouseDown", function() end)
+    overlay:SetScript("OnMouseUp", function() end)
+    overlay:SetScript("OnMouseWheel", function() end)
+    overlay:Hide()
+    window.combatOverlay = overlay
 end
 
 local QUALITY_COLORS = ITEM_QUALITY_COLORS
@@ -438,7 +546,8 @@ local function Refresh()
         pendingRefresh = true
         return
     end
-    if not frame or not frame:IsShown() then return end
+    if not frame or not frame:IsShown()
+        or visuallyHidden[frame] then return end
 
     local slots, total, free = CollectSlots({ 0, 1, 2, 3, 4 })
     local cols
@@ -549,7 +658,8 @@ local function RefreshBank()
         pendingBankRefresh = true
         return
     end
-    if not bankFrame or not bankFrame:IsShown() then return end
+    if not bankFrame or not bankFrame:IsShown()
+        or visuallyHidden[bankFrame] then return end
 
     local slots, total, free = CollectSlots(BankBagIds())
     local cols = total <= 40 and 8 or 12
@@ -684,7 +794,7 @@ local function StartSort(kind)
         bagIds = BankBagIds()
     else
         if not frame then return end
-        if not frame:IsShown() then
+        if not frame:IsShown() or visuallyHidden[frame] then
             ShowWindow(frame)
             Refresh()
         end
@@ -959,7 +1069,10 @@ local function RestoreBankPosition()
 end
 
 local function Toggle()
-    if frame:IsShown() then
+    if visuallyHidden[frame] then
+        ShowWindow(frame)
+        Refresh()
+    elseif frame:IsShown() or pendingShow[frame] then
         HideWindow(frame)
     else
         ShowWindow(frame)
@@ -1150,11 +1263,17 @@ local function CreateMainFrame()
     frame:SetScript("OnUpdate", OnUpdate)
     frame:SetScript("OnShow", Refresh)
     frame:SetScript("OnHide", function()
+        -- Esc (UISpecialFrames, secure path) can hide the window
+        -- in combat even while visually hidden; reset alpha/mouse
+        -- so the next open is normal.
+        if visuallyHidden[frame] then RestoreVisual(frame) end
+        pendingShow[frame] = nil
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
         end
     end)
     frame:Hide()
+    CreateCombatOverlay(frame)
     table.insert(UISpecialFrames, "BagForeverFrame")
 
     local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1292,6 +1411,8 @@ local function CreateBankFrame()
     bankFrame:SetScript("OnUpdate", OnUpdate)
     bankFrame:SetScript("OnShow", RefreshBank)
     bankFrame:SetScript("OnHide", function()
+        if visuallyHidden[bankFrame] then RestoreVisual(bankFrame) end
+        pendingShow[bankFrame] = nil
         if sortState and sortState.kind == "bank" then
             StopSort("Sort stopped.")
         end
@@ -1303,6 +1424,7 @@ local function CreateBankFrame()
         end
     end)
     bankFrame:Hide()
+    CreateCombatOverlay(bankFrame)
     table.insert(UISpecialFrames, "BagForeverBankFrame")
 
     local title = bankFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1478,6 +1600,14 @@ loader:SetScript("OnEvent", function(_, event, addonName)
         deferredActions = {}
         for _, action in ipairs(actions) do
             action()
+        end
+        -- Windows closed visually during combat get their real
+        -- Hide now (bank OnHide then ends the bank session).
+        for _, window in ipairs({ frame, bankFrame }) do
+            if window and pendingHide[window] then
+                RestoreVisual(window)
+                window:Hide()
+            end
         end
         if pendingRefresh then
             pendingRefresh = false

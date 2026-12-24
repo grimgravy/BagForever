@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.2.1
+Version: 1.2.2
 
 ## Install
 
@@ -93,7 +93,10 @@ Version: 1.2.1
   the secure path, so usable items (pets, consumables, quest
   items) do not trigger the "blocked from an action only
   available to the Blizzard UI" error. Because secure frames
-  cannot be reconfigured in combat, opening/closing the windows,
+  cannot be reconfigured in combat, opening a closed window,
   refreshing the grid, sorting and selling junk are deferred or
   paused until combat ends; right-click use of items already
-  shown keeps working in combat.
+  shown keeps working in combat. Closing a window that is
+  already open works instantly in combat (B, close button or
+  Esc): it disappears right away and is really hidden when
+  combat ends, and pressing B again in combat brings it back.
