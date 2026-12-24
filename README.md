@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.1
+Version: 1.4.3
 
 ## Install
 
@@ -57,8 +57,16 @@ Version: 1.4.1
 - Draggable windows; positions and scale are remembered per account
   (`BagForeverDB` SavedVariables). By default combat-open mode
   is on: the Bags window opens instantly even during combat,
-  at the cost of an invisible right-click blocker over the
-  grid while closed, and Esc does not close Bags in this mode.
+  with an invisible right-click blocker (overlay) over the
+  closed grid so clicks cannot use invisible items. The
+  overlay is manual: `/bagforever overlay` toggles it on/off
+  (default on, saved; tip: put the command in a macro on your
+  action bar for one-click switching). Turn it off when it
+  blocks selecting creatures or clicking Healium, Addon
+  Control or a Lua error window behind the closed bags —
+  with it off, slot hit rects shrink to nothing while closed
+  so clicks pass through instead. Esc does not close Bags in
+  combat-open mode.
   `/bagforever combatopen` toggles to the clean mode instead —
   the window really hides when closed, with no invisible click
   area, and Esc closes it, but opening during combat waits
@@ -94,6 +102,11 @@ Version: 1.4.1
   and bank window (run again to return to BagForever)
 - `/bagforever combatopen` — toggle combat-open mode (default
   on; see Notes for the tradeoff)
+- `/bagforever overlay` — toggle the invisible right-click
+  blocker over the closed grid (default on; turn off when it
+  blocks creatures/Healium/Addon Control/error windows behind
+  the closed bags; macro tip: put `/bagforever overlay` in a
+  macro on your action bar)
 - `/bagforever scale 1.2` — set window scale (0.5 to 2, both windows)
 - `/bagforever scan` — list grey items and quality counts in chat
   (diagnostic for Sell junk)
@@ -125,23 +138,34 @@ Version: 1.4.1
     closes Bags. The tradeoff: pressing B during combat
     queues the window to open when combat ends. Closing
     during combat hides it visually at once (transparency)
-    and really hides it when combat ends; in that brief
-    window there is deliberately no click blocker, so a right
-    click landing exactly on an invisible slot could use that
-    item (insecure interactions like pickup/split/link are
-    guarded and do nothing while closed).
+    and really hides it when combat ends; the manual overlay
+    covers the grid in that brief window if enabled. With the
+    overlay off there is no click blocker, so a right click
+    landing exactly on an invisible slot could use that item
+    (insecure interactions like pickup/split/link are guarded
+    and do nothing while closed).
   - **Default (combat-open on):** the Bags window is always shown
     internally and opening/closing only changes its
     transparency, so B, the bag bar and the close button work
-    instantly in combat and right-click item use works there.
-    The tradeoff: while closed, an invisible blocker covers
-    the slot grid and swallows right clicks (so they cannot
-    use invisible items), which can get in the way of
-    clicking the world/other frames behind that area, and Esc
-    does not close Bags (an always-shown window in
-    UISpecialFrames would swallow every Esc press). The
-    blocker sits in the MEDIUM strata and stops eating clicks
-    while the game menu or Addon Control Panel is open.
+    instantly in combat, with slots clickable immediately.
+    While closed, a manual invisible overlay blocks right
+    clicks over the grid so invisible items cannot be used.
+    It can also block selecting creatures or clicking
+    Healium, Addon Control or a Lua error window behind the
+    closed bags — toggle it with `/bagforever overlay`
+    (default on, saved, applies immediately even in combat;
+    macro tip: put the command on your action bar). With the
+    overlay off there is no blocker: slot hit rects shrink to
+    nothing while closed (applied out of combat) so clicks
+    pass through to creatures and other frames, but because
+    hit-rect changes on secure buttons are protected in
+    combat, opening in combat after closing out of combat
+    leaves slots unclickable until combat ends, and closing
+    in combat keeps slot hit rects (and the right-click
+    invisible-item risk) until combat ends. Tradeoff either
+    way: Esc does not close Bags in combat-open mode (an
+    always-shown window in UISpecialFrames would swallow
+    every Esc press).
   Toggling the mode during combat applies when combat ends.
   Either way, structural grid refresh (layout, slot
   attributes), sorting and selling junk are deferred or
@@ -151,8 +175,9 @@ Version: 1.4.1
   transparent, because the coin icons embedded in the money
   text ignore frame transparency and would otherwise stay
   visible on screen. The Bank window really shows/hides in
-  both modes (banking does not work in combat anyway) and
-  never uses an invisible click blocker.
+  both modes (banking does not work in combat anyway); only
+  its brief visual hide in combat uses the manual overlay,
+  following the same `/bagforever overlay` toggle.
 
 - The installed version is shown next to the "Bags" title.
   Addons cannot access the internet, so update notification
