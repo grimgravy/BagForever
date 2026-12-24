@@ -1,4 +1,4 @@
--- BagForever 1.5.4: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.5: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -1474,19 +1474,41 @@ local function ButtonPreClick(self, mouseButton)
     if IsShiftKeyDown() and plain.link then
         if mouseButton == "RightButton" then
             -- Shift+right-click divides the stack (Alan's
-            -- rule). A single item in the bags instead opens
-            -- the gem socketing window, like the default
-            -- bags (SocketContainerItem is the 3.3.5 API; an
-            -- item with no sockets opens nothing, and it is
-            -- never used/sold/attached -- the shift-type2
-            -- noops keep the secure handler out of it).
-            -- Bank slots keep the old behaviour (split only):
-            -- the default bank does not socket from there.
-            if not OpenSplit() and bag >= 0 and bag <= 4
-                and SocketContainerItem then
+            -- rule). A single item instead opens the gem
+            -- socketing window, like the default bags
+            -- (SocketContainerItem is the 3.3.5 API; an item
+            -- with no sockets opens nothing, and it is never
+            -- used/sold/attached/withdrawn -- the shift-type2
+            -- noops keep the secure handler out of it). This
+            -- covers the bags (0-4), the bank bags (5-11)
+            -- and the main bank container (-1): bank items
+            -- socket from the bank too (Alan's request; the
+            -- default bank frame never offered it).
+            if not OpenSplit() then
                 if InCombatLockdown() then
                     Print("You cannot socket gems in combat.")
-                else
+                elseif bag == -1 then
+                    -- Main bank container is special, like
+                    -- its tooltip (SetBagItem(-1, slot)
+                    -- shows nothing): address it by its
+                    -- inventory slot, the way the default
+                    -- bank frame does, and fall back to the
+                    -- container call if that did not open
+                    -- the socketing window (e.g. the frame
+                    -- was not loaded yet). Both calls target
+                    -- this same item, so a second call can
+                    -- only refresh it, never socket another.
+                    local invSlot = BankButtonIDToInvSlotID
+                        and BankButtonIDToInvSlotID(slot)
+                    if invSlot and SocketInventoryItem then
+                        SocketInventoryItem(invSlot)
+                    end
+                    if not (ItemSocketingFrame
+                        and ItemSocketingFrame:IsShown())
+                        and SocketContainerItem then
+                        SocketContainerItem(bag, slot)
+                    end
+                elseif SocketContainerItem then
                     SocketContainerItem(bag, slot)
                 end
             end

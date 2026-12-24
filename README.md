@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.4
+Version: 1.5.5
 
 ## Install
 
@@ -56,10 +56,11 @@ Version: 1.5.4
   like the default bags. At the auction house, right-click places
   the item into the create-auction slot (switching to the
   Auctions tab first if needed).
-  Shift+right-click splits a stack, or on a single bag item
+  Shift+right-click splits a stack, or on a single item
   opens the gem socketing window like the default bags
-  (no sockets opens nothing; blocked in combat; bank slots
-  only split); Shift+left-click copies
+  (no sockets opens nothing; blocked in combat; works in
+  the bags, the bank bags and the main bank container);
+  Shift+left-click copies
   the item -- linking it in chat while the chat edit box is
   open, or filling the auction search box with the item name
   on the Browse tab. Holding Shift while hovering an
@@ -142,8 +143,9 @@ Version: 1.5.4
   container plus every purchased bank bag in the same grid style,
   with its own search box and free/total slot count.
 - Right-click moves an item between your bags and the bank;
-  drag, Shift+right-click split (bank items do not socket
-  from the bank), Shift+left-click copy and
+  drag, Shift+right-click split or, on a single item,
+  open its gem sockets (main bank container and bank
+  bags alike), Shift+left-click copy and
   tooltips work as in the bags. Alt-click splits a bank
   stack; it does not equip from the bank.
 - The row under the search box shows your seven bank bag slots:
@@ -288,3 +290,12 @@ item and Shift+right-click still splits a stack.
   like the default bank frame; bank bags and bags are
   unchanged, with a SetHyperlink fallback if a slot
   tooltip ever comes back empty.
+- 1.5.5: Shift+right-click now opens the gem socketing
+  window for bank items too -- both the bank bags (5-11,
+  via SocketContainerItem) and the main bank container
+  (-1, via SocketInventoryItem with
+  BankButtonIDToInvSlotID, like its tooltip fix, with a
+  SocketContainerItem fallback). Stacks still split on
+  Shift+right-click, socketing in combat is still refused
+  with a chat message, and the item is never
+  used/sold/withdrawn by the click.
