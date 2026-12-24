@@ -217,6 +217,41 @@ local function SyncRightClickContexts()
     UpdateHoverCursor()
 end
 
+-- Hide/show every FontString region in a window (recursively).
+-- Needed because embedded texture escapes in text -- the coin
+-- icons from GetCoinTextureString in the Bags footer and the
+-- bank "Buy slot" button -- ignore the parent frame's alpha in
+-- 3.3.5, so with the always-shown Bags frame at alpha 0 the
+-- gold/silver/copper coins stayed visible floating on screen
+-- (over other panels, e.g. Addon Control). Plain text inherits
+-- frame alpha, but hiding all text regions is the safe sweep.
+-- Regions are not secure frames, so Hide/Show on them is safe
+-- in combat (unlike the secure slot buttons themselves, which
+-- are never hidden here). Only regions we hid are restored, so
+-- intentionally hidden text (search label, empty-slot counts)
+-- stays hidden; Refresh on open re-syncs counts/markers anyway.
+local function SetTextRegionsHidden(window, hidden)
+    local function walk(frame)
+        for _, region in ipairs({ frame:GetRegions() }) do
+            if region:GetObjectType() == "FontString" then
+                if hidden then
+                    if region:IsShown() then
+                        region.bfHiddenByUs = true
+                        region:Hide()
+                    end
+                elseif region.bfHiddenByUs then
+                    region.bfHiddenByUs = nil
+                    region:Show()
+                end
+            end
+        end
+        for _, child in ipairs({ frame:GetChildren() }) do
+            walk(child)
+        end
+    end
+    walk(window)
+end
+
 -- Restore a visually hidden window to normal alpha and remove
 -- its click-blocking overlay. Safe in combat: SetAlpha is not
 -- protected (EnableMouse on the window would be, so it is never
@@ -227,6 +262,7 @@ local function RestoreVisual(window)
     visuallyHidden[window] = nil
     pendingHide[window] = nil
     window:SetAlpha(1)
+    SetTextRegionsHidden(window, false)
     if window.combatOverlay then
         window.combatOverlay:Hide()
     end
@@ -251,6 +287,12 @@ local function ShowOverlay(window)
             left * scale, bottom * scale)
         overlay:SetWidth(window:GetWidth() * scale)
         overlay:SetHeight(window:GetHeight() * scale)
+        -- Just above the window (and its slot buttons), not at a
+        -- blanket level 200: panels in higher strata (DIALOG,
+        -- e.g. Addon Control) stay clickable over the closed
+        -- window's rect, and same-strata panels need less level
+        -- to win. The overlay itself is invisible (no texture).
+        overlay:SetFrameLevel(window:GetFrameLevel() + 50)
         overlay:Show()
     end
 end
@@ -264,9 +306,13 @@ local function SyncBagsWindow()
     if not frame then return end
     if bagsOpen then
         frame:SetAlpha(1)
+        SetTextRegionsHidden(frame, false)
         if frame.combatOverlay then frame.combatOverlay:Hide() end
     else
         frame:SetAlpha(0)
+        -- Coin texture escapes in the footer ignore frame alpha;
+        -- hide text regions explicitly so nothing leaks.
+        SetTextRegionsHidden(frame, true)
         if frame:IsShown() then
             ShowOverlay(frame)
         elseif frame.combatOverlay then
@@ -279,6 +325,8 @@ local function VisualHide(window)
     visuallyHidden[window] = true
     pendingHide[window] = true
     window:SetAlpha(0)
+    -- Same coin-escape leak as Bags (bank "Buy slot" cost).
+    SetTextRegionsHidden(window, true)
     -- NOTE: no EnableMouse(false) here - on a window containing
     -- secure buttons that call is protected in combat and was
     -- the "Interface action failed because of an AddOn" error.

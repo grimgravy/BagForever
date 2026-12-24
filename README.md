@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.3.5
+Version: 1.3.6
 
 ## Install
 
@@ -122,7 +122,10 @@ Version: 1.3.5
   closed), and while Bags is closed an invisible click
   blocker covers exactly the window's rectangle so clicks
   cannot hit invisible item buttons — park the window at a
-  screen edge if that area matters. The Bank window is
+  screen edge if that area matters. Text regions are hidden
+  explicitly while closed, because the coin icons embedded in
+  the money text ignore frame transparency and would otherwise
+  stay visible on screen. The Bank window is
   unchanged (banking does not work in combat anyway).
 
 - The installed version is shown next to the "Bags" title.
