@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.3
+Version: 1.5.4
 
 ## Install
 
@@ -279,3 +279,12 @@ item and Shift+right-click still splits a stack.
   split, socketing in combat is refused with a chat
   message, and Shift+left-click copy/link plus Shift hover
   compare are unchanged.
+- 1.5.4: fixed the tooltip for items in the main bank
+  container showing no item name/stats (only appended
+  Vendor/Auction/Disenchant price lines and the
+  Bags/Bank/Total counts). SetBagItem does not work for
+  the bank container (-1) in 3.3.5, so those slots now
+  use SetInventoryItem with BankButtonIDToInvSlotID,
+  like the default bank frame; bank bags and bags are
+  unchanged, with a SetHyperlink fallback if a slot
+  tooltip ever comes back empty.

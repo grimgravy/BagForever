@@ -1,4 +1,4 @@
--- BagForever 1.5.3: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.4: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -1669,7 +1669,33 @@ local function ButtonOnEnter(self)
     -- window's current position, even when the secure
     -- overlay has not caught up after a move in combat.
     GameTooltip:SetOwner(plain, "ANCHOR_RIGHT")
-    GameTooltip:SetBagItem(plain.bag, plain.slot)
+    if plain.bag == -1 then
+        -- Main bank container: SetBagItem(-1, slot) shows
+        -- nothing in 3.3.5 (only lines other addons append
+        -- from GetContainerItemLink, e.g. Vendor/Auction/
+        -- Disenchant, plus our counts -- the item name and
+        -- stats never appear). The default bank frame uses
+        -- SetInventoryItem with the bank slot mapped to an
+        -- inventory slot instead; bank bags (5-11) and the
+        -- bags (0-4) keep using SetBagItem below.
+        local invSlot = BankButtonIDToInvSlotID
+            and BankButtonIDToInvSlotID(plain.slot)
+        if not (invSlot
+            and GameTooltip:SetInventoryItem("player", invSlot))
+            and plain.link then
+            GameTooltip:SetHyperlink(plain.link)
+        end
+    else
+        GameTooltip:SetBagItem(plain.bag, plain.slot)
+        -- Defensive: never leave a tooltip with only the
+        -- appended price/count lines and no item on it.
+        -- (SetBagItem's first return is hasCooldown, not
+        -- hasItem, so probe GetItem instead.)
+        if GameTooltip.GetItem
+            and not GameTooltip:GetItem() and plain.link then
+            GameTooltip:SetHyperlink(plain.link)
+        end
+    end
     AddQuantityTooltipLines(plain.bag, plain.slot)
     GameTooltip:Show()
     ShowCompareTooltips(plain)
