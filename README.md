@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.5
+Version: 1.5.6
 
 ## Install
 
@@ -299,3 +299,13 @@ item and Shift+right-click still splits a stack.
   Shift+right-click, socketing in combat is still refused
   with a chat message, and the item is never
   used/sold/withdrawn by the click.
+- 1.5.6: fixed the bank bag row at the top of the Bank
+  window duplicating the first seven bank items
+  instead of showing the equipped bank bags.
+  BankButtonIDToInvSlotID was called with the row
+  index (1-7) and boolean true; the client expects
+  the bag container id (5-11) and the NUMBER 1 for
+  isBag, and silently ignored the boolean, mapping
+  the row onto the first main-bank item slots.
+  Clicking/dragging that row also picked up those
+  items instead of the bags; both are fixed.

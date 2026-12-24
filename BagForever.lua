@@ -1,4 +1,4 @@
--- BagForever 1.5.5: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.6: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -2051,7 +2051,14 @@ local function UpdateBankBagButtons()
     local purchased, full = GetNumBankSlots()
     purchased = purchased or 0
     for i, button in ipairs(bankBagButtons) do
-        local invSlot = BankButtonIDToInvSlotID(i, true)
+        -- Bank bag i is container 4+i (5-11); the isBag
+        -- flag must be the NUMBER 1 -- passing boolean
+        -- true is ignored by the client, which mapped
+        -- buttons 1-7 onto the first seven main-bank
+        -- item slots, so the bag row duplicated the
+        -- first grid row (and clicks picked those items
+        -- up instead of the bags).
+        local invSlot = BankButtonIDToInvSlotID(4 + i, 1)
         button.invSlot = invSlot
         if i <= purchased then
             local texture = GetInventoryItemTexture("player", invSlot)
