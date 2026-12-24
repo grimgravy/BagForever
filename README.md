@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.4.16
+Version: 1.4.17
 
 ## Install
 
@@ -144,7 +144,12 @@ Version: 1.4.16
   off and right-click instead performs the context action
   (sell, deposit/withdraw, attach) via `UseContainerItem`, like
   the default bags — those actions are not protected. Closing
-  the context window restores secure right-click use. Secure
+  the context window restores secure right-click use; the
+  context is also re-checked against the actual windows on
+  hover, on right-click and on opening the bags, so a missed
+  close event (e.g. after looting an auction pet from the
+  mail) cannot leave right-click stuck in context mode and
+  unable to use/learn the item. Secure
   frames cannot be shown, hidden or reconfigured in combat,
   which forces a choice, made with `/bagforever combatopen`:
   - **Clean mode (combat-open off):** the Bags window really

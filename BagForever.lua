@@ -369,8 +369,17 @@ end
 
 -- Re-derive the context from the frames themselves. Covers a
 -- /reload while a merchant/bank/etc. is open, when the open
--- events do not fire again. AuctionFrame and GuildBankFrame are
--- load-on-demand, hence the nil checks.
+-- events do not fire again, and self-heals a missed close
+-- event: if e.g. MAIL_CLOSED or AUCTION_HOUSE_CLOSED never
+-- reached us, the stale flag kept type2 cleared forever and
+-- right-click ran insecure UseContainerItem instead of the
+-- secure use, so a pet bought at auction and looted from the
+-- mail could not be learned (protected item use is blocked
+-- from tainted code; with the mail frame actually closed it
+-- also just did nothing). Called before a right-click, on
+-- hover and on opening the bags, so a stuck context clears
+-- itself at the next interaction. AuctionFrame and
+-- GuildBankFrame are load-on-demand, hence the nil checks.
 local function SyncRightClickContexts()
     rightClickContext.merchant =
         (MerchantFrame and MerchantFrame:IsShown()) or nil
@@ -1185,6 +1194,25 @@ end
 -- click is not performed twice; the secure handler runs alone.
 local function ButtonPreClick(self, mouseButton)
     if not SlotWindowIsOpen(self) then return end
+    if mouseButton == "RightButton" and not InCombatLockdown() then
+        -- Self-heal a stuck context (missed MAIL_CLOSED /
+        -- AUCTION_HOUSE_CLOSED / etc.) from the frames
+        -- themselves, then make sure this button's secure
+        -- attributes match it before the secure handler runs:
+        -- PreClick runs first, so restoring type2="item" here
+        -- makes this very click use/learn the item (e.g. a pet
+        -- looted from auction mail) instead of doing nothing
+        -- or running blocked insecure UseContainerItem.
+        -- SetAttribute is protected in combat, hence the guard;
+        -- in combat the deferred ApplyRightClickMode settles
+        -- it when combat ends.
+        SyncRightClickContexts()
+        if self.bag then
+            self:SetAttribute("bag", self.bag)
+            self:SetAttribute("slot", self.slot)
+        end
+        self:SetAttribute("type2", RightClickType2())
+    end
     if mouseButton == "RightButton"
         and (not RightClickContextActive()
             or self:GetAttribute("type2") ~= nil) then
@@ -1300,6 +1328,11 @@ local function ButtonOnEnter(self)
         return
     end
     hoveredButton = self
+    -- Same self-heal as PreClick, one hover earlier, so the
+    -- context cursor and type2 are already right by the click.
+    if not InCombatLockdown() then
+        SyncRightClickContexts()
+    end
     UpdateHoverCursor()
     if not self.bag then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -2033,6 +2066,11 @@ local function Toggle()
         end
     else
         ShowWindow(frame)
+        -- Clear any stuck right-click context before Refresh
+        -- stamps type2 onto the slot buttons.
+        if not InCombatLockdown() then
+            SyncRightClickContexts()
+        end
         Refresh()
     end
 end
@@ -2925,6 +2963,10 @@ loader:SetScript("OnEvent", function(_, event, ...)
         for _, action in ipairs(actions) do
             action()
         end
+        -- Context windows cannot stay open through combat;
+        -- settle type2 from the frames now that SetAttribute
+        -- is allowed again.
+        SyncRightClickContexts()
         -- Windows closed visually during combat get their real
         -- Hide now (bank OnHide then ends the bank session).
         for _, window in ipairs({ frame, bankFrame }) do
@@ -3072,6 +3114,10 @@ SlashCmdList["BAGFOREVER"] = function(msg)
                 and table.concat(contexts, ",") or "none")
             .. " merchantShown=" .. tostring(
                 MerchantFrame and MerchantFrame:IsShown() or false)
+            .. " mailShown=" .. tostring(
+                MailFrame and MailFrame:IsShown() or false)
+            .. " auctionShown=" .. tostring(
+                AuctionFrame and AuctionFrame:IsShown() or false)
             .. " type2=" .. tostring(
                 sample and sample:GetAttribute("type2"))
             .. " type=" .. tostring(
