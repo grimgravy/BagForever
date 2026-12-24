@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.2.2
+Version: 1.2.3
 
 ## Install
 
@@ -81,6 +81,7 @@ Version: 1.2.2
 - `/bagforever scale 1.2` — set window scale (0.5 to 2, both windows)
 - `/bagforever scan` — list grey items and quality counts in chat
   (diagnostic for Sell junk)
+- `/bagforever version` — print version and download link
 - `/bagforever help` — list commands in chat
 
 ## Notes / limitations
@@ -100,3 +101,13 @@ Version: 1.2.2
   already open works instantly in combat (B, close button or
   Esc): it disappears right away and is really hidden when
   combat ends, and pressing B again in combat brings it back.
+
+- The installed version is shown next to the "Bags" title.
+  Addons cannot access the internet, so update notification
+  works through the addon comm channel: BagForever exchanges
+  versions with guild and party/raid members running it
+  (throttled, at most once every 5 minutes) and prints a chat
+  notice once per session if someone there has a newer version.
+  If nobody around you runs a newer BagForever, no notice
+  appears — check https://github.com/grimgravy/BagForever
+  manually for updates.

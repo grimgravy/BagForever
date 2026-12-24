@@ -5,6 +5,8 @@
 -- style. Items are shown in a flat grid in bag order.
 
 local ADDON_NAME = "BagForever"
+local VERSION = GetAddOnMetadata(ADDON_NAME, "Version") or "?"
+local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
 local SLOT_GAP = 4
@@ -183,6 +185,63 @@ local QUALITY_COLORS = ITEM_QUALITY_COLORS
 
 local function Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99BagForever:|r " .. msg)
+end
+
+-- Update notice: addons cannot access the internet, so versions
+-- are exchanged over the addon comm channel. We broadcast our
+-- version to guild and party/raid (throttled) and warn once per
+-- session if someone there runs a newer BagForever.
+local COMM_PREFIX = "BagForever"
+RegisterAddonMessagePrefix(COMM_PREFIX)
+local lastBroadcast = -300
+local updateNotified = false
+
+local function VersionParts(version)
+    local parts = {}
+    for part in tostring(version):gmatch("%d+") do
+        parts[#parts + 1] = tonumber(part)
+    end
+    return parts
+end
+
+local function IsNewerVersion(other)
+    local mine = VersionParts(VERSION)
+    local theirs = VersionParts(other)
+    for i = 1, math.max(#mine, #theirs) do
+        local a = mine[i] or 0
+        local b = theirs[i] or 0
+        if b ~= a then return b > a end
+    end
+    return false
+end
+
+local function BroadcastVersion()
+    local now = GetTime()
+    if now - lastBroadcast < 300 then return end
+    local sent = false
+    if IsInGuild() then
+        SendAddonMessage(COMM_PREFIX, "V:" .. VERSION, "GUILD")
+        sent = true
+    end
+    if GetNumRaidMembers() > 0 then
+        SendAddonMessage(COMM_PREFIX, "V:" .. VERSION, "RAID")
+        sent = true
+    elseif GetNumPartyMembers() > 0 then
+        SendAddonMessage(COMM_PREFIX, "V:" .. VERSION, "PARTY")
+        sent = true
+    end
+    if sent then lastBroadcast = now end
+end
+
+local function OnAddonMessage(prefix, message, sender)
+    if prefix ~= COMM_PREFIX or updateNotified then return end
+    if sender == UnitName("player") then return end
+    local other = message and message:match("^V:([%d%.]+)$")
+    if other and IsNewerVersion(other) then
+        updateNotified = true
+        Print("a new version (" .. other .. ") is available - "
+            .. "github.com/grimgravy/BagForever")
+    end
 end
 
 local function GetDB()
@@ -1280,6 +1339,11 @@ local function CreateMainFrame()
     title:SetPoint("TOPLEFT", PADDING + 4, -14)
     title:SetText("Bags")
 
+    local versionText = frame:CreateFontString(nil, "OVERLAY",
+        "GameFontNormalSmall")
+    versionText:SetPoint("LEFT", title, "RIGHT", 6, -2)
+    versionText:SetText("|cff888888v" .. VERSION .. "|r")
+
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)
     close:SetScript("OnClick", function() HideWindow(frame) end)
@@ -1594,7 +1658,25 @@ end
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("PLAYER_REGEN_ENABLED")
-loader:SetScript("OnEvent", function(_, event, addonName)
+loader:RegisterEvent("PLAYER_ENTERING_WORLD")
+loader:RegisterEvent("CHAT_MSG_ADDON")
+loader:RegisterEvent("PARTY_MEMBERS_CHANGED")
+loader:RegisterEvent("RAID_ROSTER_UPDATE")
+loader:RegisterEvent("GUILD_ROSTER_UPDATE")
+loader:SetScript("OnEvent", function(_, event, ...)
+    if event == "CHAT_MSG_ADDON" then
+        local prefix, message, _, sender = ...
+        OnAddonMessage(prefix, message, sender)
+        return
+    end
+    if event == "PLAYER_ENTERING_WORLD"
+        or event == "PARTY_MEMBERS_CHANGED"
+        or event == "RAID_ROSTER_UPDATE"
+        or event == "GUILD_ROSTER_UPDATE" then
+        BroadcastVersion()
+        return
+    end
+    local addonName = ...
     if event == "PLAYER_REGEN_ENABLED" then
         local actions = deferredActions
         deferredActions = {}
@@ -1696,6 +1778,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         for key, n in pairs(counts) do
             Print("quality bag/item " .. key .. ": " .. n)
         end
+    elseif msg == "version" then
+        Print("version " .. VERSION .. " - " .. REPO_URL)
     elseif msg == "sort" then
         StartSort("bags")
     elseif msg == "sortbank" then
@@ -1703,7 +1787,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
     elseif msg == "help" then
         Print("/bagforever - toggle | sort - sort bags | "
             .. "sortbank - sort bank | reset - position | "
-            .. "default - default bags | scale 1.2 - size")
+            .. "default - default bags | scale 1.2 - size | "
+            .. "version - version and download link")
     else
         Toggle()
     end
