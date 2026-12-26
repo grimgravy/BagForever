@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.22
+Version: 1.5.23
 
 ## Install
 
@@ -606,3 +606,19 @@ single item; Ctrl+left-click dresses up.
   unchanged, and the Bank window keeps its category
   rows on top. Replace BagForever.lua AND BagForever.toc
   (keep the media folder) and /reload.
+
+- 1.5.23: the Organization (Bag Settings) options mark
+  again. The whole menu now sits in the HIGH strata
+  (menu, panels, bag rows, Assign to bag / Ignore this
+  bag checkboxes, Convert row and the Categories filter
+  buttons), the checkboxes toggle on click like the
+  Convert row that always worked, and opening the menu
+  explicitly re-enables mouse on every control in it
+  instead of trusting the window's cached open state.
+  Clicks on the gaps between panels land on the menu
+  instead of the slot behind it; closing the bags still
+  hides the menu and frees every click. `/bagforever
+  debug` now also reports the menu shown/mouse state
+  and the first checkbox's strata/level. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.

@@ -1,4 +1,4 @@
--- BagForever 1.5.22: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.23: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.22"
+local VERSION = "1.5.23"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -1342,6 +1342,7 @@ local BagConfig = {
     highlightBag = nil,
     bagRows = {},
     checkRows = {},
+    menuPanels = {},
     categories = {
     { key = "equipment", label = "Equipment" },
     { key = "consumables", label = "Consumables" },
@@ -4026,11 +4027,11 @@ local function CreateFilterButtons(parent, filter, onChanged, options)
             button.filterValue = def.value
             if options.fixedWidth then
                 -- Explicitly above the Organization panels
-                -- (MEDIUM level 80), like every other menu
+                -- (HIGH level 10), like every other menu
                 -- row: inherited layering left menu rows
                 -- unclickable before (see RaiseRow).
-                button:SetFrameStrata("MEDIUM")
-                button:SetFrameLevel(90)
+                button:SetFrameStrata("HIGH")
+                button:SetFrameLevel(20)
                 local buttonWidth = (options.fixedWidth
                     - (options.x or PADDING) * 2 - 5 * 4) / 6
                 button:SetWidth(buttonWidth)
@@ -4405,14 +4406,54 @@ end
 -- to sit on top of the Bags window). Plain frames only
 -- (no secure actions), parented to
 -- the Bags window so it fades/hides with it, but in the
--- MEDIUM strata so it draws and clicks above the secure
--- slot overlays (BACKGROUND) it covers. Every row is a
--- registered mouse control, so a closed alpha-0 window
--- still eats no clicks. Hovering a bag row selects it,
--- like the photo's submenu.
+-- HIGH strata so it draws and clicks above the secure
+-- slot overlays (BACKGROUND), the scroll frame and any
+-- LOW/MEDIUM frame it covers while it is open. Every row
+-- is a registered mouse control, so a closed alpha-0
+-- window still eats no clicks. Hovering a bag row
+-- selects it, like the photo's submenu.
+--
+-- The Assign/Ignore checkboxes still did not mark in
+-- game at MEDIUM level 90 with the window mouse cache
+-- deciding their EnableMouse state, while the Convert
+-- row (same menu, OnClick) worked. So the whole menu
+-- now sits in HIGH, the checkboxes toggle on OnClick
+-- like Convert, and showing the menu explicitly
+-- re-enables mouse on the menu, its panels and every
+-- row/button in it, instead of trusting the cached
+-- window open state to have done it.
+function BagConfig.EnableMenuMouse()
+    if not configMenu or not configMenu:IsShown() then
+        return
+    end
+    configMenu:EnableMouse(true)
+    for _, panel in ipairs(BagConfig.menuPanels) do
+        panel:EnableMouse(true)
+    end
+    for bag = 0, 4 do
+        local row = BagConfig.bagRows[bag]
+        if row then row:EnableMouse(true) end
+    end
+    for _, row in ipairs(BagConfig.checkRows) do
+        row:EnableMouse(true)
+    end
+    if BagConfig.convertRow then
+        BagConfig.convertRow:EnableMouse(true)
+    end
+    if bagsFilter.buttons then
+        for _, group in ipairs({ "quality", "category" }) do
+            for _, button in ipairs(
+                    bagsFilter.buttons[group] or {}) do
+                button:EnableMouse(true)
+            end
+        end
+    end
+end
+
 function BagConfig.RefreshMenu()
     if not configMenu then return end
     if configMenu:IsShown() then
+        BagConfig.EnableMenuMouse()
         BagConfig.SetHighlightBag(BagConfig.selectedBag)
     end
     for bag = 0, 4 do
@@ -4518,8 +4559,8 @@ function BagConfig.CreateMenu(window)
         local panel = CreateFrame("Frame", nil, configMenu)
         panel:SetWidth(width)
         panel:SetHeight(height)
-        panel:SetFrameStrata("MEDIUM")
-        panel:SetFrameLevel(80)
+        panel:SetFrameStrata("HIGH")
+        panel:SetFrameLevel(10)
         panel:SetBackdrop({
             bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -4530,6 +4571,7 @@ function BagConfig.CreateMenu(window)
         panel:SetBackdropBorderColor(0.48, 0.38, 0.19, 1)
         panel:EnableMouse(true)
         RegisterMouseControl(window, panel)
+        BagConfig.menuPanels[#BagConfig.menuPanels + 1] = panel
         return panel
     end
     local function Heading(parent, text, y)
@@ -4542,13 +4584,13 @@ function BagConfig.CreateMenu(window)
     end
 
     -- Every clickable menu row sits explicitly above the
-    -- panels (MEDIUM, level 80): relying on inherited
+    -- panels (HIGH, level 10): relying on inherited
     -- strata/level left the Assign/Ignore checkboxes
     -- unclickable in game while the left panel's rows
     -- worked, so do not leave row layering to defaults.
     local function RaiseRow(row)
-        row:SetFrameStrata("MEDIUM")
-        row:SetFrameLevel(90)
+        row:SetFrameStrata("HIGH")
+        row:SetFrameLevel(20)
         row:EnableMouse(true)
         row:RegisterForClicks("LeftButtonUp")
     end
@@ -4557,7 +4599,15 @@ function BagConfig.CreateMenu(window)
     configMenu:SetWidth(342)
     configMenu:SetHeight(334)
     configMenu:SetPoint("TOPLEFT", window, "TOPLEFT", 8, -72)
-    configMenu:EnableMouse(false)
+    configMenu:SetFrameStrata("HIGH")
+    configMenu:SetFrameLevel(5)
+    -- Mouse on the menu itself too, so clicks on the gaps
+    -- between panels land on the menu instead of the slot
+    -- behind it. It is a registered mouse control and is
+    -- hidden whenever the bags close, so a closed window
+    -- still eats no clicks.
+    configMenu:EnableMouse(true)
+    RegisterMouseControl(window, configMenu)
     configMenu:Hide()
 
     local left = Panel(150, 252)
@@ -4702,7 +4752,7 @@ function BagConfig.CreateMenu(window)
             bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
             tile = true, tileSize = 16,
         })
-        row:SetBackdropColor(0.02, 0.03, 0.08, 0)
+        row:SetBackdropColor(0.02, 0.03, 0.08, 0.35)
         RaiseRow(row)
         RegisterMouseControl(window, row)
         local box = row:CreateTexture(nil, "ARTWORK")
@@ -4723,23 +4773,21 @@ function BagConfig.CreateMenu(window)
         label:SetPoint("LEFT", 24, 0)
         label:SetText(def.label)
         row.label = label
-        -- Toggle on mouse-down, not OnClick: the checkbox
-        -- rows did not mark in game (only the Convert row
-        -- on the left panel worked), and mouse-down cannot
-        -- be lost to a click-up landing off the row or to
-        -- drag recognition on the window behind the menu.
-        -- Hover paints the row so it is obvious the mouse
-        -- is on a live checkbox; a marked row also turns
-        -- its label gold (see RefreshMenu).
+        -- Toggle on OnClick, the same path as the Convert
+        -- row that always worked in this menu (the
+        -- mouse-down toggle at MEDIUM level 90 still did
+        -- not mark in game). Hover paints the row so it
+        -- is obvious the mouse is on a live checkbox; a
+        -- marked row also turns its label gold (see
+        -- RefreshMenu).
         row:SetScript("OnEnter", function()
             if not WindowIsOpen(window) then return end
             row:SetBackdropColor(0.45, 0.36, 0.08, 0.55)
         end)
         row:SetScript("OnLeave", function()
-            row:SetBackdropColor(0.02, 0.03, 0.08, 0)
+            row:SetBackdropColor(0.02, 0.03, 0.08, 0.35)
         end)
-        row:SetScript("OnMouseDown", function(_, mouseButton)
-            if mouseButton ~= "LeftButton" then return end
+        row:SetScript("OnClick", function()
             if not WindowIsOpen(window) then return end
             BagConfig.SetSetting(BagConfig.selectedBag, def.key,
                 not BagSetting(BagConfig.selectedBag, def.key))
@@ -5787,7 +5835,24 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             .. " overlayAlpha=" .. tostring(
                 sample and sample:GetAlpha())
             .. " overlayStrata=" .. tostring(
-                sample and sample:GetFrameStrata()))
+                sample and sample:GetFrameStrata())
+            .. " configShown=" .. tostring(
+                configMenu and configMenu:IsShown())
+            .. " configMouse=" .. tostring(configMenu
+                and configMenu.IsMouseEnabled
+                and configMenu:IsMouseEnabled())
+            .. " checkMouse=" .. tostring(
+                BagConfig.checkRows[1]
+                and BagConfig.checkRows[1].IsMouseEnabled
+                and BagConfig.checkRows[1]:IsMouseEnabled())
+            .. " checkStrata=" .. tostring(
+                BagConfig.checkRows[1]
+                and BagConfig.checkRows[1]:GetFrameStrata())
+            .. " checkLevel=" .. tostring(
+                BagConfig.checkRows[1]
+                and BagConfig.checkRows[1]:GetFrameLevel())
+            .. " selectedBag=" .. tostring(
+                BagConfig.selectedBag))
     elseif msg == "combatopen" then
         local db = GetDB()
         db.combatOpen = not db.combatOpen
