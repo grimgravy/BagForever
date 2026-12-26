@@ -2,7 +2,7 @@
 ## Title: BagForever
 ## Notes: All bags in one window with search, WoW Forever style
 ## Author: DesconCore
-## Version: 1.5.9
+## Version: 1.5.10
 ## SavedVariables: BagForeverDB
 
 BagForever.lua

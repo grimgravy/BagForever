@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.9
+Version: 1.5.10
 
 ## Install
 
@@ -17,7 +17,7 @@ Version: 1.5.9
    `Interface/AddOns/BagForever/BagForever.toc` and
    `Interface/AddOns/BagForever/media/search.tga` (the media
    folder holds the gold FontAwesome icons: `search.tga`,
-   `sort.tga`, `sell.tga`, `equip.tga`, `consum.tga`,
+   `equip.tga`, `consum.tga`,
    `trade.tga`, `quest.tga`, `misc.tga`,
    `bank.tga`, `close.tga` and `slots.tga`).
 2. Log in (or `/reload` if you are already in game) and make sure
@@ -92,13 +92,6 @@ Version: 1.5.9
   dark red.
 - Footer shows your gold and free/total slots, marked with a
   gold FontAwesome grid icon.
-- **"Sell junk"** button (gold trash icon): while a merchant window is open, sells all
-  grey (poor quality) items one at a time.
-- **"Sort"** button (gold sort icon): merges partial stacks, then orders items by
-  category (equipment, consumables, trade goods/profession, quest,
-  miscellaneous, grey junk last), then quality (highest first) and
-  name, with empty slots at the end. Items move one at a time;
-  closing the window stops the sort.
 - Draggable windows; positions and scale are remembered per account
   (`BagForeverDB` SavedVariables). Dragging by the title bar (or
   empty grid space) moves the window itself, including during
@@ -152,8 +145,6 @@ Version: 1.5.9
 - The row under the search box shows your seven bank bag slots:
   drop a bag onto an empty purchased slot to equip it there.
   Slots you have not bought yet are dark.
-- **"Sort"** button in the bank footer sorts the bank the same way
-  as the bags (bank items never move into your bags or vice versa).
 - **"Buy slot"** button in the footer shows the price of the next
   bank bag slot and asks for confirmation before buying. It
   disappears once all seven slots are purchased.
@@ -164,15 +155,12 @@ Version: 1.5.9
 ## Slash commands
 
 - `/bagforever` or `/bforever` — open/close the bags window
-- `/bagforever sort` — sort bags; `/bagforever sortbank` — sort bank
 - `/bagforever reset` — reset window positions and scale
 - `/bagforever default` — toggle back to the default Blizzard bags
   and bank window (run again to return to BagForever)
 - `/bagforever combatopen` — toggle combat-open mode (default
   on; see Notes for the tradeoff)
 - `/bagforever scale 1.2` — set window scale (0.5 to 2, both windows)
-- `/bagforever scan` — list grey items and quality counts in chat
-  (diagnostic for Sell junk)
 - `/bagforever version` — print version and download link
 - `/bagforever help` — list commands in chat
 
@@ -244,8 +232,8 @@ Version: 1.5.9
     UISpecialFrames would swallow every Esc press).
   Toggling the mode during combat applies when combat ends.
   Either way, structural grid refresh (layout, overlay
-  attributes/positions), sorting and selling junk are
-  deferred or paused until combat ends; icons, counts,
+  attributes/positions) is deferred until combat ends;
+  icons, counts,
   cooldowns and search/filter dimming update visually in
   combat. Text regions are hidden explicitly while the
   window is transparent, because the coin icons embedded in
@@ -257,14 +245,12 @@ Version: 1.5.9
   the Bags window.
 
 - The installed version is shown next to the "Bags" title.
-  Addons cannot access the internet, so update notification
-  works through the addon comm channel: BagForever exchanges
-  versions with guild and party/raid members running it
-  (throttled, at most once every 5 minutes) and prints a chat
-  notice once per session if someone there has a newer version.
-  If nobody around you runs a newer BagForever, no notice
-  appears — check https://github.com/grimgravy/BagForever
-  manually for updates.
+  BagForever sends no addon-channel traffic and never acts
+  on its own: every item action is one stock click by the
+  player (pick up, use/sell/deposit on right-click, split,
+  socket, dress up), exactly like the default bags. Check
+  https://github.com/grimgravy/BagForever manually for
+  updates.
 
 Right-click an equippable item in the bags to equip/swap it
 (the original 3.3.5 default; Alt+click does nothing);
@@ -350,3 +336,19 @@ single item; Ctrl+left-click dresses up.
   splits a stack or sockets a single item (bank included),
   and every modified click is neutralised on the secure
   overlay so it can never also use/equip/sell the item.
+
+- 1.5.10: stock behavior only. The bulk-automation
+  features are removed: the "Sort" buttons (bags and
+  bank) and /bagforever sort / sortbank, which moved
+  many items one after another on a timer from a single
+  click; the "Sell junk" button, which sold every grey
+  item on a timer from a single click (and its
+  /bagforever scan diagnostic); and the update notice,
+  which broadcast the version to guild/party/raid over
+  the addon comm channel. What remains is click-for-
+  click stock behavior: one click does exactly what the
+  same click does in the default bags/bank, and the
+  addon takes no item action on a timer, on an event or
+  on its own. Search, quality/type filters, item counts
+  and tooltips are display only. Sell grey items and
+  arrange bags by hand, like the default UI.
