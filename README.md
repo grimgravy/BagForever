@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.18
+Version: 1.5.19
 
 ## Install
 
@@ -96,7 +96,10 @@ Version: 1.5.18
   dark red.
 - **Bag Settings (Organization) menu**: click the circular
   backpack icon at the top-left of the Bags title (or
-  `/bagforever config`). The left panel lists Backpack and
+  `/bagforever config`). Opening the bags with **B** or
+  the bag bar never opens this menu; only that icon
+  click (or the slash command) does, and clicking the
+  icon again closes it. The left panel lists Backpack and
   Bag 1-4; hovering/clicking one selects it, and the right
   panel shows **Assign to bag:** checkboxes (Equipment,
   Consumables, Trade Goods, Junk, Quest Items, Reagents)
@@ -520,3 +523,17 @@ single item; Ctrl+left-click dresses up.
   Feed Pet targeting are unchanged. Replace
   BagForever.lua AND BagForever.toc (keep the media
   folder) and /reload.
+
+- 1.5.19: the Organization menu no longer opens with
+  the bags. Its panels were children of the Bags
+  window instead of the hidden menu frame, so pressing
+  **B** (or clicking a bag-bar bag) showed the
+  Organization / Assign to bag panels every time.
+  Now the menu only opens when you click the circular
+  backpack icon in the Bags title (or
+  `/bagforever config`), and clicking the icon again
+  closes it. Assignments, blue selected-slot
+  highlight, category filter rows on top, Sort/Sell
+  junk, stock shortcuts and secure Feed Pet targeting
+  are unchanged. Replace BagForever.lua AND
+  BagForever.toc (keep the media folder) and /reload.

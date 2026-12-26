@@ -1,4 +1,4 @@
--- BagForever 1.5.18: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.19: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.18"
+local VERSION = "1.5.19"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -931,6 +931,15 @@ end
 
 local function ShowWindow(window)
     if window == frame then
+        if not bagsOpen and configMenu then
+            -- Opening the bags (B key, bag bar, merchant,
+            -- bank) never opens the Organization menu:
+            -- only clicking the title backpack icon (or
+            -- /bagforever config, which shows the menu
+            -- after this returns) does.
+            configMenu:Hide()
+            if ClearBagHighlight then ClearBagHighlight() end
+        end
         bagsOpen = true
         bagsFrameHidden = false
         if CombatOpenEnabled() and not GetDB().useDefault then
@@ -4238,8 +4247,16 @@ function BagConfig.ToggleMenu()
 end
 
 function BagConfig.CreateMenu(window)
+    -- The panels must be children of configMenu (created
+    -- below, before Panel is first called), not of the
+    -- Bags window: as window children they showed on
+    -- every bag open (B key) even while configMenu was
+    -- hidden, because hiding an empty parent frame hid
+    -- nothing. As configMenu children they only appear
+    -- when the title backpack icon (or /bagforever
+    -- config) shows the menu.
     local function Panel(width, height)
-        local panel = CreateFrame("Frame", nil, window)
+        local panel = CreateFrame("Frame", nil, configMenu)
         panel:SetWidth(width)
         panel:SetHeight(height)
         panel:SetFrameStrata("MEDIUM")
