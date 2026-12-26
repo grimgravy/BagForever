@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.15
+Version: 1.5.16
 
 ## Install
 
@@ -35,12 +35,12 @@ Version: 1.5.15
 - Items are shown in a flat grid in bag order. Tall windows are
   clamped to the screen and the grid scrolls with the mouse wheel
   (the scrollbar only appears when the grid does not fit).
-- **Search box** at the top of each window: type part of an item
+- **Search box** under the title of each window: type part of an item
   name and non-matching items dim out. A gold FontAwesome magnifying-glass icon in a dark inset field
   marks the box (click it to focus); the x button or Esc clears
   the search.
-- **Quality and type filters** under the search box in both
-  windows: quality (All, Poor, Common, Uncommon, Rare, Epic+) and
+- **Quality and type filters** at the very top of both
+  windows, above the title and search box: quality (All, Poor, Common, Uncommon, Rare, Epic+) and
   type (All, Equip, Consum., Trade, Quest, Misc — each with a
   gold FontAwesome icon: shield, flask, cubes, document,
   ellipsis; the icon dims when the filter is not selected).
@@ -461,3 +461,11 @@ single item; Ctrl+left-click dresses up.
   Sort, Sell junk, stock shortcuts and secure Feed Pet
   targeting are unchanged. Replace BagForever.lua AND
   BagForever.toc (keep the media folder) and /reload.
+
+- 1.5.16: the quality and type category rows moved to
+  the very top of the Bags and Bank windows, above the
+  title and search box, like the reference photo. The
+  window height, grid, Sort, Sell junk, stock shortcuts
+  and secure Feed Pet targeting are unchanged. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.

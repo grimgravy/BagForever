@@ -1,4 +1,4 @@
--- BagForever 1.5.15: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.16: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,13 +36,13 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.15"
+local VERSION = "1.5.16"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
 local SLOT_GAP = 4
 local PADDING = 12
-local HEADER_HEIGHT = 108  -- title + search box + filter rows
+local HEADER_HEIGHT = 108  -- filter rows on top + title + search box
 local FOOTER_HEIGHT = 30   -- gold / free slots / junk button
 
 local frame
@@ -3357,7 +3357,7 @@ end
 local function CreateSearchBox(parent, onChanged)
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     box:SetHeight(20)
-    box:SetPoint("TOPLEFT", PADDING + 6, -38)
+    box:SetPoint("TOPLEFT", PADDING + 6, -86)
     box:SetAutoFocus(false)
     -- Dark inset search field like the WoW Forever bag: hide
     -- the InputBoxTemplate border art and use a dark backdrop
@@ -3468,7 +3468,10 @@ local TYPE_FILTERS = {
     { label = "Quest", value = 4, icon = "quest" },
     { label = "Misc", value = 5, icon = "misc" },
 }
-local FILTER_ROW_Y = { quality = -62, category = -84 }
+-- Category rows sit at the very top of the window, above
+-- the title and search box, like Alan's reference photo:
+-- quality first, item type below it.
+local FILTER_ROW_Y = { quality = -8, category = -30 }
 
 local function UpdateFilterButtons(filter)
     if not filter.buttons then return end
@@ -3514,8 +3517,9 @@ LayoutFilterButtons = function(filter, width)
     end
 end
 
--- Two compact toggle rows under the search box: quality on top,
--- type below. Clicking the active filter (or All) clears it.
+-- Two compact toggle rows at the very top of the window,
+-- above the title and search box: quality on top, type
+-- below. Clicking the active filter (or All) clears it.
 local function CreateFilterButtons(parent, filter, onChanged)
     filter.buttons = { quality = {}, category = {} }
     local groups = {
@@ -3639,8 +3643,11 @@ end
 -- still never blocks Healium.
 local function CreateDragHandle(window, save)
     local handle = CreateFrame("Frame", nil, window)
-    handle:SetPoint("TOPLEFT", 0, 0)
-    handle:SetPoint("TOPRIGHT", -34, 0)
+    -- The drag strip follows the title bar, below the
+    -- category rows at the top, so it never covers the
+    -- filter buttons.
+    handle:SetPoint("TOPLEFT", 0, -48)
+    handle:SetPoint("TOPRIGHT", -34, -48)
     handle:SetHeight(36)
     handle:SetFrameStrata("MEDIUM")
     handle:SetFrameLevel(70)
@@ -3799,7 +3806,7 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon)
     iconFrame:EnableMouse(false)
     iconFrame:SetWidth(34)
     iconFrame:SetHeight(34)
-    iconFrame:SetPoint("TOPLEFT", 6, -3)
+    iconFrame:SetPoint("TOPLEFT", 6, -51)
     local icon = iconFrame:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("TOPLEFT", 8, -8)
     icon:SetPoint("BOTTOMRIGHT", -8, 8)
@@ -3814,7 +3821,7 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon)
 
     local title = window:CreateFontString(nil, "OVERLAY",
         "GameFontNormalLarge")
-    title:SetPoint("TOP", window, "TOP", 0, -12)
+    title:SetPoint("TOP", window, "TOP", 0, -56)
     title:SetJustifyH("CENTER")
     title:SetTextColor(1, 0.82, 0.25)
     title:SetText(text)
@@ -3835,7 +3842,7 @@ local function CreateCloseButton(window, onClick)
     local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
     close:SetWidth(24)
     close:SetHeight(24)
-    close:SetPoint("TOPRIGHT", -6, -6)
+    close:SetPoint("TOPRIGHT", -6, -50)
     close:SetNormalTexture(nil)
     close:SetPushedTexture(nil)
     close:SetDisabledTexture(nil)
