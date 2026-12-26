@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.25
+Version: 1.5.26
 
 ## Install
 
@@ -97,10 +97,10 @@ Version: 1.5.25
 - Dark modern frame like the WoW Forever bag: near-black brown
   window, thin dark-gold edge and centered gold title
   (circular gold FontAwesome university icon on the Bank
-  window), a plain **Settings** button at the top-left of
-  the Bags title, and a gold FontAwesome x close button on
-  dark red.
-- **Bag Settings menu**: click the **Settings** button
+  window), the backpack image (no circular ring over it)
+  at the top-left of the Bags title, and a gold
+  FontAwesome x close button on dark red.
+- **Bag Settings menu**: click the backpack image
   at the top-left of the Bags title (or
   `/bagforever config`). Opening the bags with **B** or
   the bag bar never opens this menu; only that button
@@ -115,7 +115,7 @@ Version: 1.5.25
   switch back. The separate/combined choice is saved
   per character, and search, filters, Sort and Sell
   junk keep working across every bag in both modes.
-  Hovering the Settings button shows total free slots,
+  Hovering the backpack image shows total free slots,
   and hovering a bag on the bag bar appends its free
   slots to the stock tooltip and highlights that bag's
   slots blue (tint plus bright blue border, empty
@@ -629,6 +629,17 @@ single item; Ctrl+left-click dresses up.
   (Categories + Convert to separate/combined bags), with
   the same free-slots / category-filter tooltip;
   `/bagforever config` still works too. The Bank
+  window's circular icon is unchanged. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.
+- 1.5.26: the backpack image at the top-left of the
+  Bags title is back -- only the circular ring over it
+  is removed, as originally requested. Clicking the
+  bag image opens/closes the same Bag Settings menu
+  (Categories + Convert to separate/combined bags),
+  with the same free-slots / category-filter tooltip;
+  `/bagforever config` still works too, and opening
+  with **B** still does not open the menu. The Bank
   window's circular icon is unchanged. Replace
   BagForever.lua AND BagForever.toc (keep the media
   folder) and /reload.

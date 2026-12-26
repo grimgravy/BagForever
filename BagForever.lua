@@ -1,4 +1,4 @@
--- BagForever 1.5.25: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.26: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.25"
+local VERSION = "1.5.26"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -949,7 +949,7 @@ local function ShowWindow(window)
         if not bagsOpen and configMenu then
             -- Opening the bags (B key, bag bar, merchant,
             -- bank) never opens the Bag Settings menu:
-            -- only clicking the title Settings button (or
+            -- only clicking the title bag image (or
             -- /bagforever config, which shows the menu
             -- after this returns) does.
             configMenu:Hide()
@@ -1327,7 +1327,7 @@ end
 
 -- Bag Settings state: the blue selected-bag slot
 -- highlight (the bag hovered on the bag bar), free-slot
--- counts for the Settings-button / bag-bar tooltips, and
+-- counts for the bag-image / bag-bar tooltips, and
 -- the separate/combined display mode saved per character.
 -- The old Organization bag list and Assign to bag /
 -- Ignore this bag checkboxes were removed in 1.5.24 at
@@ -4168,18 +4168,25 @@ end
 
 local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onIconClick, topOffset)
     if onIconClick then
-        -- Bags: a plain rectangular Settings button at the
-        -- top-left opens Bag Settings. The circular
-        -- backpack icon that used to sit here was removed
-        -- in 1.5.25 at the player's request; this button
-        -- (and /bagforever config) keeps the menu
-        -- reachable, with the same free-slots tooltip.
-        local settings = CreateFrame("Button", nil, window,
-            "UIPanelButtonTemplate")
-        settings:SetWidth(68)
-        settings:SetHeight(20)
-        settings:SetPoint("TOPLEFT", 8, -7 + ((topOffset or 0) - 45))
-        settings:SetText("Settings")
+        -- Bags: the backpack image at the top-left opens
+        -- Bag Settings. Only the circular ring around it
+        -- was removed in 1.5.26 at the player's request;
+        -- the bag image itself stays, with no ring over
+        -- it, and keeps the same free-slots tooltip.
+        local settings = CreateFrame("Button", nil, window)
+        settings:SetWidth(34)
+        settings:SetHeight(34)
+        settings:SetPoint("TOPLEFT", 6, -51 + (topOffset or 0))
+        settings:SetNormalTexture(iconPath)
+        settings:SetPushedTexture(iconPath)
+        settings:SetHighlightTexture(
+            "Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        if cropIcon then
+            settings:GetNormalTexture():SetTexCoord(
+                0.08, 0.92, 0.08, 0.92)
+            settings:GetPushedTexture():SetTexCoord(
+                0.08, 0.92, 0.08, 0.92)
+        end
         -- Above the MEDIUM drag handle (level 70) so the
         -- button itself takes the click.
         settings:SetFrameStrata("MEDIUM")
@@ -4382,7 +4389,7 @@ function BagConfig.CreateMenu(window)
     -- every bag open (B key) even while configMenu was
     -- hidden, because hiding an empty parent frame hid
     -- nothing. As configMenu children they only appear
-    -- when the title Settings button (or /bagforever
+    -- when the title bag image (or /bagforever
     -- config) shows the menu.
     local function Panel(width, height)
         local panel = CreateFrame("Frame", nil, configMenu)
@@ -4576,7 +4583,8 @@ local function CreateMainFrame()
     -- Bag Settings menu (BagConfig.CreateMenu), not on
     -- top of the window. The Bank header below keeps its
     -- filter rows on top, unchanged.
-    CreateTitleBar(frame, "Bags", nil, true, false,
+    CreateTitleBar(frame, "Bags",
+        "Interface\\Icons\\INV_Misc_Bag_08", true, true,
         BagConfig.ToggleMenu, 45)
     CreateDragHandle(frame, SavePosition, -2)
     CreateCloseButton(frame, function() HideWindow(frame) end, -5)
