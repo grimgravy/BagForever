@@ -1,4 +1,4 @@
--- BagForever 1.5.12: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.13: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.12"
+local VERSION = "1.5.13"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -1704,6 +1704,50 @@ local function ButtonPreClick(self, mouseButton)
     -- at combat end). Slot data lives on the plain button.
     local plain = self.plainButton or self
     if not SlotWindowIsOpen(plain) then return end
+    -- Spell targeting wins over every other slot click, like
+    -- the default bags: Feed Pet, Disenchant, Pick Lock, an
+    -- enchanting scroll, a poison/sharpening stone and the
+    -- like leave a glowing cursor waiting for an item, and
+    -- the stock container button answers that click with
+    -- UseContainerItem(bag, slot), which targets the pending
+    -- spell at this exact item (it does not use/equip/sell
+    -- it). Without this branch the left click fell through
+    -- to PickupContainerItem below, picking the food up and
+    -- losing the targeting, so Feed Pet could never be fed
+    -- from BagForever. SpellCanTargetItem() is the 3.3.5
+    -- test for "the pending spell wants an item"; a spell
+    -- waiting for a unit/ground target is left waiting on a
+    -- left click, exactly like stock. Right-click cancels
+    -- the targeting like stock -- but the secure overlay's
+    -- type2="item" handler runs after PreClick, so out of
+    -- combat it is neutralised for this one click (restored
+    -- in ButtonPostClick) or cancelling would then use the
+    -- item. In combat SetAttribute is protected, so the
+    -- cancel is skipped there and the secure item action
+    -- targets the item instead: never cancel-then-use.
+    -- On the plain slot (overlay not yet re-synced) no
+    -- secure handler follows, so cancelling is safe as-is.
+    if SpellIsTargeting and SpellIsTargeting() then
+        if mouseButton == "RightButton" then
+            local overlay = plain.secureOverlay
+            if self == overlay and InCombatLockdown() then
+                return
+            end
+            if self == overlay and overlay then
+                overlay.bfTargetingNoop = true
+                overlay.bfAttrType2 = ATTRIBUTE_NOOP or ""
+                overlay:SetAttribute("type2",
+                    overlay.bfAttrType2)
+            end
+            if SpellStopTargeting then
+                SpellStopTargeting()
+            end
+        elseif plain.bag and SpellCanTargetItem
+            and SpellCanTargetItem() then
+            UseContainerItem(plain.bag, plain.slot)
+        end
+        return
+    end
     if mouseButton == "RightButton"
         and not InCombatLockdown() then
         -- Self-heal a stuck context (missed MAIL_CLOSED /
@@ -1980,6 +2024,25 @@ local function ButtonPreClick(self, mouseButton)
     PickupContainerItem(bag, slot)
 end
 
+-- Runs after the secure click handler. Only job: undo the
+-- one-click type2 neutralisation ButtonPreClick applied
+-- when a right-click cancelled spell targeting, restoring
+-- the mode the current context wants (the next right-click
+-- PreClick sync would also heal it, but a stale noop must
+-- not sit on the slot meanwhile).
+local function ButtonPostClick(self, mouseButton)
+    local plain = self.plainButton or self
+    local overlay = plain.secureOverlay
+    if overlay and overlay.bfTargetingNoop then
+        overlay.bfTargetingNoop = nil
+        if not InCombatLockdown() then
+            overlay.bfAttrType2 = RightClickType2()
+            overlay:SetAttribute("type2",
+                overlay.bfAttrType2)
+        end
+    end
+end
+
 local function ButtonOnEnter(self)
     local plain = self.plainButton or self
     -- A stale overlay (window moved in combat, re-sync
@@ -2088,13 +2151,18 @@ local function CreateSlotButton(parent, store, index)
         "Interface\\Buttons\\ButtonHilight-Square")
     highlight:SetBlendMode("ADD")
     button:SetScript("PreClick", ButtonPreClick)
+    button:SetScript("PostClick", ButtonPostClick)
     button:SetScript("OnDragStart", function(self)
-        if self.bag and SlotWindowIsOpen(self) then
+        if self.bag and SlotWindowIsOpen(self)
+            and not (SpellIsTargeting
+                and SpellIsTargeting()) then
             PickupContainerItem(self.bag, self.slot)
         end
     end)
     button:SetScript("OnReceiveDrag", function(self)
-        if self.bag and SlotWindowIsOpen(self) then
+        if self.bag and SlotWindowIsOpen(self)
+            and not (SpellIsTargeting
+                and SpellIsTargeting()) then
             PickupContainerItem(self.bag, self.slot)
         end
     end)
@@ -2182,15 +2250,20 @@ local function CreateSlotButton(parent, store, index)
     -- runs in PreClick; hover/drag share the plain slot
     -- handlers, which normalize back to the plain button.
     overlay:SetScript("PreClick", ButtonPreClick)
+    overlay:SetScript("PostClick", ButtonPostClick)
     overlay:SetScript("OnDragStart", function(self)
         local plain = self.plainButton
-        if plain.bag and SlotWindowIsOpen(plain) then
+        if plain.bag and SlotWindowIsOpen(plain)
+            and not (SpellIsTargeting
+                and SpellIsTargeting()) then
             PickupContainerItem(plain.bag, plain.slot)
         end
     end)
     overlay:SetScript("OnReceiveDrag", function(self)
         local plain = self.plainButton
-        if plain.bag and SlotWindowIsOpen(plain) then
+        if plain.bag and SlotWindowIsOpen(plain)
+            and not (SpellIsTargeting
+                and SpellIsTargeting()) then
             PickupContainerItem(plain.bag, plain.slot)
         end
     end)

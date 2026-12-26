@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.12
+Version: 1.5.13
 
 ## Install
 
@@ -404,3 +404,16 @@ single item; Ctrl+left-click dresses up.
   The addon-channel update notice stays removed.
   Replace BagForever.lua AND BagForever.toc (keep the
   media folder) and /reload.
+
+- 1.5.13: spell targeting on bag items works again,
+  like the default bags. Clicking Feed Pet (or
+  Disenchant, Pick Lock, an enchanting scroll, a
+  poison/sharpening stone) leaves the glowing cursor
+  waiting for an item; left-clicking the food/item in
+  BagForever now targets that spell at the exact slot
+  instead of picking the item up and losing the
+  targeting, and right-clicking cancels the targeting
+  without then using the item. A slight mouse move
+  during that click no longer starts a drag pickup
+  either. Replace BagForever.lua AND BagForever.toc
+  (keep the media folder) and /reload.
