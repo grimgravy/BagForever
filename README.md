@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.8
+Version: 1.5.9
 
 ## Install
 
@@ -60,19 +60,19 @@ Version: 1.5.8
   opens the gem socketing window like the default bags
   (no sockets opens nothing; blocked in combat; works in
   the bags, the bank bags and the main bank container);
-  Shift+left-click copies
-  the item name -- into Auctionator's Buy search box while
-  that tab is showing, linking it in chat while the chat
-  edit box is open, or filling the auction search box with
-  the item name on the Browse tab. Holding Shift while hovering an
+  Shift+left-click links/copies the item, stock priority:
+  into chat while the chat edit box is open, otherwise
+  into Auctionator's Buy search box while that tab is
+  showing, or filling the auction search box with the
+  item name on the Browse tab. Holding Shift while hovering an
   equippable item compares it with the equipped item(s),
   including the stat change if you equip it (green gains,
-  red losses). Ctrl-click to dress up (either button),
-  Alt+right-click also splits a stack, and Alt+left-click
-  equips an equippable bag item through the secure slot
-  (the exact slot; weapons swap in combat) when no context
-  window is open; Alt+left-click on a stackable
-  non-equippable splits it instead. Hover for the normal
+  red losses). Ctrl+left-click dresses up. These are the
+  original 3.3.5 defaults: right-click (no modifier) is
+  what uses/equips an item -- through the secure slot, so
+  weapons swap in combat -- and Alt has no bag function:
+  Alt+click, Ctrl+right-click and modifier combinations
+  do nothing, exactly like the default bags. Hover for the normal
   item tooltip, with the default context cursors: the sell
   (coin bag) cursor over a sellable item at a merchant, and the
   inspect (magnifier) cursor while Ctrl is held over an
@@ -147,8 +147,8 @@ Version: 1.5.8
   drag, Shift+right-click split or, on a single item,
   open its gem sockets (main bank container and bank
   bags alike), Shift+left-click copy and
-  tooltips work as in the bags. Alt-click splits a bank
-  stack; it does not equip from the bank.
+  tooltips work as in the bags; Alt+click does nothing,
+  like the default bank.
 - The row under the search box shows your seven bank bag slots:
   drop a bag onto an empty purchased slot to equip it there.
   Slots you have not bought yet are dark.
@@ -266,11 +266,13 @@ Version: 1.5.8
   appears — check https://github.com/grimgravy/BagForever
   manually for updates.
 
-Alt+left-click an equippable item in the bags to equip/swap it;
+Right-click an equippable item in the bags to equip/swap it
+(the original 3.3.5 default; Alt+click does nothing);
 hold Shift while hovering to compare with the equipped
 item(s), including the stat change if you equip it (green
-gains, red losses). Shift+left-click still copies/links the
-item and Shift+right-click still splits a stack.
+gains, red losses). Shift+left-click copies/links the
+item and Shift+right-click splits a stack or sockets a
+single item; Ctrl+left-click dresses up.
 
 - 1.5.2: fractional stat changes in the Shift comparison
   (weapon DPS) now show one decimal place, e.g.
@@ -332,3 +334,19 @@ item and Shift+right-click still splits a stack.
   (bracketed link name if GetItemInfo has not cached the
   item yet), and /bagforever debug prints
   atrSearchVisible=/browseVisible=.
+
+- 1.5.9: shortcuts now match the original 3.3.5 defaults
+  exactly. The invented Alt+left-click equip and Alt+click
+  stack split are removed (Alt has no stock bag function;
+  Alt+click, Ctrl+right-click and modifier combinations
+  now do nothing instead of equipping, splitting, picking
+  up or selling), Ctrl dress-up is Ctrl+left-click only,
+  Shift hover compare is Shift only, and Shift+left-click
+  uses the stock priority -- chat link first while the
+  chat edit box is open, then Auctionator's Buy search,
+  then the auction Browse search. Plain right-click
+  remains the equip/use path through the secure slot
+  (weapons swap in combat), Shift+right-click still
+  splits a stack or sockets a single item (bank included),
+  and every modified click is neutralised on the secure
+  overlay so it can never also use/equip/sell the item.

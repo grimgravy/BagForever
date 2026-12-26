@@ -1,4 +1,4 @@
--- BagForever 1.5.8: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.9: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.8"
+local VERSION = "1.5.9"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -226,7 +226,8 @@ local function UpdateHoverCursor()
     end
     local desired
     if button and button.bag and button.link then
-        if IsControlKeyDown() then
+        if IsControlKeyDown() and not IsShiftKeyDown()
+            and not IsAltKeyDown() then
             local equipLoc = select(9, GetItemInfo(button.link))
             if equipLoc and equipLoc ~= "" then
                 desired = "inspect"
@@ -344,7 +345,10 @@ local function HideCompareTooltips()
 end
 local function ShowCompareTooltips(button)
     HideCompareTooltips()
-    if not IsShiftKeyDown()
+    -- Shift only: Alt (or Ctrl) never compares, like the
+    -- default bags.
+    if not IsShiftKeyDown() or IsAltKeyDown()
+        or IsControlKeyDown()
         or not button or not button.link then return end
     if not ShoppingTooltip1 then return end
     local equipLoc = select(9, GetItemInfo(button.link))
@@ -411,14 +415,13 @@ end
 -- bank) to match
 -- the current context: nil while a context window is open (so
 -- the secure handler does not equip/use), "item" otherwise.
--- Alt+left-click equip is the secure alt-type1="item" action
--- on equippable bag slots (overlay.bfAltEquip, set by
--- UpdateButton), cleared in a context like type2, so it
--- equips the exact slot through the secure handler instead
--- of EquipItemByName by name (which since 3.3.0 only picks
--- the item up onto the cursor in combat, and can pick a
--- same-name copy out of combat). Explicit if/else for the
--- nil branch, never a ternary (see RightClickType2).
+-- Plain right-click is the only equip/use path, like the
+-- default bags: the secure type2="item" action equips the
+-- exact slot (weapons swap in combat; the game refuses
+-- armor there). Alt has no stock bag function, so no
+-- alt-type1 action exists (the modified-click noops set at
+-- button creation keep Alt/combo clicks inert instead of
+-- falling back to type2).
 -- SetAttribute on secure buttons is protected in combat, so this
 -- is deferred under lockdown; the deferred run recomputes from
 -- the then-current context, so queued toggles cannot leave a
@@ -431,11 +434,6 @@ local function ApplyRightClickMode()
                 local overlay = button.secureOverlay
                 if overlay then
                     overlay:SetAttribute("type2", mode)
-                    if mode == "item" and overlay.bfAltEquip then
-                        overlay:SetAttribute("alt-type1", "item")
-                    else
-                        overlay:SetAttribute("alt-type1", nil)
-                    end
                 end
             end
         end
@@ -1267,27 +1265,6 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
 
     local texture, count, locked, quality = GetContainerItemInfo(bag, slot)
     local link = GetContainerItemLink(bag, slot)
-    if overlay then
-        -- Alt+left secure equip (see ApplyRightClickMode):
-        -- equippable items in the bags only. Bank slots never
-        -- equip from the bank (the bank context clears the
-        -- attribute anyway; this also keeps a stale context
-        -- from withdrawing/equipping a bank item). The flag
-        -- updates even in the visual-only combat refresh;
-        -- the attribute itself is protected there and is
-        -- re-applied by ApplyRightClickMode at combat end.
-        overlay.bfAltEquip = bag >= 0 and bag <= 4 and link
-            and IsEquippableItem(link) or false
-        if not InCombatLockdown() then
-            if overlay.bfAltEquip
-                and not RightClickContextActive() then
-                overlay:SetAttribute("alt-type1", "item")
-            else
-                overlay:SetAttribute("alt-type1", nil)
-            end
-        end
-    end
-
     if texture then
         SetEmptySlotArt(button, false)
         button.icon:SetTexture(texture)
@@ -1393,8 +1370,7 @@ local function ButtonPreClick(self, mouseButton)
     -- at combat end). Slot data lives on the plain button.
     local plain = self.plainButton or self
     if not SlotWindowIsOpen(plain) then return end
-    if (mouseButton == "RightButton"
-        or (mouseButton == "LeftButton" and IsAltKeyDown()))
+    if mouseButton == "RightButton"
         and not InCombatLockdown() then
         -- Self-heal a stuck context (missed MAIL_CLOSED /
         -- AUCTION_HOUSE_CLOSED / etc.) from the frames
@@ -1415,12 +1391,6 @@ local function ButtonPreClick(self, mouseButton)
                 overlay:SetAttribute("slot", plain.slot)
             end
             overlay:SetAttribute("type2", RightClickType2())
-            if overlay.bfAltEquip
-                and not RightClickContextActive() then
-                overlay:SetAttribute("alt-type1", "item")
-            else
-                overlay:SetAttribute("alt-type1", nil)
-            end
         end
     end
     -- Shift+right-click is stack split (below), never item use
@@ -1447,8 +1417,8 @@ local function ButtonPreClick(self, mouseButton)
     if not bag then return end
 
     -- Stack split: Shift+right-click on a stack opens the
-    -- split dialog (Alt+click kept as an
-    -- alternative). OpenStackSplitFrame(maxStack, parent, anchor,
+    -- split dialog, like the default bags (Alt+click does
+    -- nothing). OpenStackSplitFrame(maxStack, parent, anchor,
     -- anchorTo) is the 3.3.5 FrameXML dialog; on confirm it calls
     -- parent.SplitStack(splitCount), which our custom buttons must
     -- provide (the default template does it for Blizzard buttons).
@@ -1480,7 +1450,18 @@ local function ButtonPreClick(self, mouseButton)
         return false
     end
 
-    if IsShiftKeyDown() and plain.link then
+    -- Stock 3.3.5 modifier matrix, exact modifier only:
+    -- Shift+left link/search, Shift+right split/socket,
+    -- Ctrl+left dress up, Shift hover compare. Alt has no
+    -- stock bag function, and any other modifier or combo
+    -- (Alt+click, Ctrl+right, Shift+Ctrl, ...) does nothing
+    -- at all -- it must never fall through to pickup, use,
+    -- sell or attach below.
+    local shiftOnly = IsShiftKeyDown()
+        and not IsControlKeyDown() and not IsAltKeyDown()
+    local ctrlOnly = IsControlKeyDown()
+        and not IsShiftKeyDown() and not IsAltKeyDown()
+    if shiftOnly and plain.link then
         if mouseButton == "RightButton" then
             -- Shift+right-click divides the stack (Alan's
             -- rule). A single item instead opens the gem
@@ -1533,7 +1514,16 @@ local function ButtonPreClick(self, mouseButton)
         if not itemName and link then
             itemName = link:match("%[(.-)%]")
         end
-        -- Auctionator's Buy tab first, while its search box
+        -- Stock priority: an open chat edit box wins (the
+        -- default bags link into chat first), then the
+        -- auction search boxes below.
+        -- Link into chat while the chat edit box is open.
+        local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+        if editBox then
+            ChatEdit_InsertLink(link)
+            return
+        end
+        -- Auctionator's Buy tab next, while its search box
         -- is actually on screen: the default bags reach it
         -- through Auctionator's own modified-click hook,
         -- which our custom buttons never trigger, and the
@@ -1554,12 +1544,6 @@ local function ButtonPreClick(self, mouseButton)
             if atrSearch.SetFocus then
                 atrSearch:SetFocus()
             end
-            return
-        end
-        -- Link into chat while the chat edit box is open.
-        local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
-        if editBox then
-            ChatEdit_InsertLink(link)
             return
         end
         -- Shift-click with the auction Browse tab open fills
@@ -1587,60 +1571,21 @@ local function ButtonPreClick(self, mouseButton)
         return
     end
 
-    if IsShiftKeyDown() and mouseButton == "RightButton" then
-        -- Empty slot (no link): Shift+right-click still must
-        -- not fall through to a context action.
-        return
-    end
-
-    if IsControlKeyDown() and plain.link then
+    if ctrlOnly and mouseButton == "LeftButton"
+        and plain.link then
         DressUpItemLink(plain.link)
         return
     end
 
-    if IsAltKeyDown() then
-        -- Alt+left-click equips an equippable bag item (swap
-        -- with equipped) when no merchant/bank/mail/trade
-        -- context is open. On the secure overlay that is the
-        -- alt-type1="item" action, which equips this exact
-        -- slot through the secure handler (weapons swap in
-        -- combat; armor is refused by the game there), so
-        -- PreClick stands aside for it. EquipItemByName is
-        -- only the plain-slot fallback out of combat: since
-        -- 3.3.0 it merely picks the item up onto the cursor
-        -- in combat instead of equipping it, and by name it
-        -- can equip a same-name copy, so it never runs in
-        -- combat or for a bank slot. Alt+right-click and
-        -- stackable non-equippables keep Alt split.
-        if mouseButton == "LeftButton" then
-            local link = GetContainerItemLink(bag, slot)
-            if link and bag >= 0 and bag <= 4
-                and IsEquippableItem(link)
-                and not RightClickContextActive() then
-                if self.plainButton
-                    and plain.secureOverlay
-                    and plain.secureOverlay:GetAttribute(
-                        "alt-type1") == "item" then
-                    return  -- secure handler equips it
-                end
-                if InCombatLockdown() then
-                    -- Plain slot while the overlay re-syncs:
-                    -- no secure handler behind this click yet.
-                    Print("Alt-equip waits until combat ends "
-                        .. "(secure slot re-sync).")
-                    return
-                end
-                EquipItemByName(link)
-                return
-            end
-        end
-        if OpenSplit() then return end
-        if mouseButton == "RightButton" then
-            -- Alt+right on a single item does nothing (never
-            -- use/sell/attach it); the alt-type2 noop keeps
-            -- the secure handler out of it too.
-            return
-        end
+    if IsShiftKeyDown() or IsControlKeyDown()
+        or IsAltKeyDown() then
+        -- Every remaining modified click is inert, like the
+        -- default bags: Alt+left/right (no Alt equip, no Alt
+        -- split), Ctrl+right (dress up is Ctrl+left only),
+        -- modifier combos, and Shift on an empty slot. The
+        -- secure modified-click noops keep the overlay from
+        -- using/equipping/selling the item either.
+        return
     end
 
     if mouseButton == "RightButton" then
@@ -1865,28 +1810,22 @@ local function CreateSlotButton(parent, store, index)
     overlay:RegisterForDrag("LeftButton")
     overlay:SetAttribute("type1", nil)
     overlay:SetAttribute("type2", RightClickType2())
-    -- Shift+right-click splits the stack in PreClick, so the
-    -- secure handler must not also use the item: modified
-    -- attributes win over type2, and ATTRIBUTE_NOOP excludes
-    -- the action entirely (also in combat, where type2
-    -- cannot be cleared). Cover every Shift combination.
+    -- Modified clicks are handled (or deliberately ignored)
+    -- in PreClick, so the secure handler must never also use
+    -- the item: modified attributes fall back to type1/type2
+    -- unless explicitly set, and ATTRIBUTE_NOOP excludes the
+    -- action entirely (also in combat, where type2 cannot be
+    -- cleared). Cover every Shift/Ctrl/Alt combination on
+    -- both buttons: Shift+right splits/sockets, Ctrl+left
+    -- dresses up, and Alt/combo/Ctrl+right clicks do nothing
+    -- (no Alt equip -- plain right-click equips, like stock).
     local noop = ATTRIBUTE_NOOP or ""
-    overlay:SetAttribute("shift-type2", noop)
-    overlay:SetAttribute("alt-shift-type2", noop)
-    overlay:SetAttribute("ctrl-shift-type2", noop)
-    overlay:SetAttribute("alt-ctrl-shift-type2", noop)
-    -- Alt+right-click splits and Ctrl+right-click dresses up
-    -- in PreClick; without these noops they fell through to
-    -- type2 and used/equipped the item instead. Likewise
-    -- Shift/Ctrl+Alt+left-click copy/dress up in PreClick
-    -- and must not also run the alt-type1 secure equip
-    -- (modified attributes fall back to alt-type1).
-    overlay:SetAttribute("alt-type2", noop)
-    overlay:SetAttribute("ctrl-type2", noop)
-    overlay:SetAttribute("alt-ctrl-type2", noop)
-    overlay:SetAttribute("alt-shift-type1", noop)
-    overlay:SetAttribute("alt-ctrl-type1", noop)
-    overlay:SetAttribute("alt-ctrl-shift-type1", noop)
+    for _, prefix in ipairs({ "shift-", "ctrl-", "alt-",
+        "alt-shift-", "ctrl-shift-", "alt-ctrl-",
+        "alt-ctrl-shift-" }) do
+        overlay:SetAttribute(prefix .. "type1", noop)
+        overlay:SetAttribute(prefix .. "type2", noop)
+    end
     local overlayHighlight = overlay:CreateTexture(nil,
         "HIGHLIGHT")
     overlayHighlight:SetAllPoints(overlay)
@@ -3281,8 +3220,14 @@ local function CreateBankBagButton(index)
     RegisterMouseControl(bankFrame, button)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
-    button:SetScript("OnClick", function(self)
-        if self.invSlot and WindowIsOpen(bankFrame) then
+    button:SetScript("OnClick", function(self, mouseButton)
+        -- Plain left-click only, like the stock bank bag
+        -- slots: right-click and modified clicks are inert
+        -- instead of picking the bag up.
+        if mouseButton == "LeftButton"
+            and not IsShiftKeyDown() and not IsControlKeyDown()
+            and not IsAltKeyDown()
+            and self.invSlot and WindowIsOpen(bankFrame) then
             PickupInventoryItem(self.invSlot)
         end
     end)
