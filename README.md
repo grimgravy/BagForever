@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.26
+Version: 1.5.27
 
 ## Install
 
@@ -121,7 +121,15 @@ Version: 1.5.26
   slots blue (tint plus bright blue border, empty
   slots included), like the reference photo; leaving
   the bag-bar bag clears the highlight. The Bank
-  window is unchanged.
+  window does the same: hovering a bank bag in the
+  bag row under the Bank title appends its free slots
+  to the tooltip and highlights that bank bag's slots
+  blue in the Bank grid, and hovering the circular
+  Bank title icon highlights the main bank container's
+  slots blue with its free slots in the tooltip;
+  leaving either clears the highlight, and closing
+  one window never clears the other window's
+  highlight.
 - Footer shows your gold and free/total slots, marked with a
   gold FontAwesome grid icon, plus **Sort** (merge stacks,
   then order by category, quality and name, empty slots
@@ -643,3 +651,18 @@ single item; Ctrl+left-click dresses up.
   window's circular icon is unchanged. Replace
   BagForever.lua AND BagForever.toc (keep the media
   folder) and /reload.
+- 1.5.27: the blue selected-bag slots now work in the
+  Bank too, at the player's request. Hovering a bank
+  bag in the bag row under the Bank title highlights
+  that bank bag's slots blue (tint plus bright blue
+  border, empty slots included) in the Bank grid and
+  appends its free/total slots to the tooltip, exactly
+  like hovering a bag on the bag bar; hovering the
+  circular Bank title icon does the same for the main
+  bank container. Leaving the bank bag or icon clears
+  the highlight, and closing the Bags or Bank window
+  only clears its own highlight. Categories in Bag
+  Settings, Convert to separate/combined bags, Sort/
+  Sell junk, stock shortcuts and secure Feed Pet
+  targeting are unchanged. Replace BagForever.lua AND
+  BagForever.toc (keep the media folder) and /reload.

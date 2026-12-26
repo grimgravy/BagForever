@@ -1,4 +1,4 @@
--- BagForever 1.5.26: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.27: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.26"
+local VERSION = "1.5.27"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -64,8 +64,12 @@ local sortButton
 local bankSortButton
 local configMenu
 -- Assigned with BagConfig below; HideWindow (above it)
--- clears the blue selected-bag slot highlight on close.
+-- clears the blue selected-bag slot highlight on close:
+-- bags 0-4 for the Bags window, the main bank container
+-- (-1) and bank bags (5-11) for the Bank window, so
+-- closing one window never clears the other's highlight.
 local ClearBagHighlight
+local ClearBankHighlight
 local sortState
 local sellQueue = {}
 local sellTimer = 0
@@ -1096,6 +1100,9 @@ local function HideWindow(window)
         end
         return
     end
+    if window == bankFrame and ClearBankHighlight then
+        ClearBankHighlight()
+    end
     if pendingShow[window] then
         pendingShow[window] = nil
         return
@@ -1326,7 +1333,9 @@ end
 
 
 -- Bag Settings state: the blue selected-bag slot
--- highlight (the bag hovered on the bag bar), free-slot
+-- highlight (the bag hovered on the bag bar, a bank bag
+-- hovered in the Bank window's bag row, or the main bank
+-- container via the Bank title icon), free-slot
 -- counts for the bag-image / bag-bar tooltips, and
 -- the separate/combined display mode saved per character.
 -- The old Organization bag list and Assign to bag /
@@ -1336,8 +1345,10 @@ end
 -- nothing hidden steers Sort or Sell junk any more.
 local BagConfig = {
     -- Bag whose slots are lit blue, like the reference
-    -- photo: the bag hovered on the bag bar. nil = no
-    -- slot highlighted.
+    -- photo: the bag hovered on the bag bar (0-4), the
+    -- bank bag hovered in the bank bag row (5-11), or
+    -- the main bank container (-1) from the Bank title
+    -- icon. nil = no slot highlighted.
     highlightBag = nil,
     menuPanels = {},
 }
@@ -1366,9 +1377,17 @@ function BagConfig.ApplySlotHighlight(button)
 end
 
 function BagConfig.RefreshSlotHighlights()
-    for _, button in ipairs(buttons) do
-        if button.bag then
-            BagConfig.ApplySlotHighlight(button)
+    -- Both windows: bags 0-4 live in the Bags grid, the
+    -- main bank container (-1) and bank bags (5-11) in
+    -- the Bank grid, and the same blue tint/border
+    -- textures sit on every plain slot button. Pooled
+    -- buttons past the current slot count are hidden, so
+    -- a stale bag id on one of them lights nothing.
+    for _, store in ipairs({ buttons, bankButtons }) do
+        for _, button in ipairs(store) do
+            if button.bag then
+                BagConfig.ApplySlotHighlight(button)
+            end
         end
     end
 end
@@ -1379,8 +1398,31 @@ function BagConfig.SetHighlightBag(bag)
     BagConfig.RefreshSlotHighlights()
 end
 
+-- Clear only if this exact bag is the highlighted one,
+-- so a late OnLeave from the previous bag cannot wipe
+-- the highlight the bag now under the mouse just set.
+function BagConfig.ClearHighlightBag(bag)
+    if BagConfig.highlightBag == bag then
+        BagConfig.SetHighlightBag(nil)
+    end
+end
+
+function BagConfig.ClearHighlightRange(first, last)
+    local bag = BagConfig.highlightBag
+    if bag and bag >= first and bag <= last then
+        BagConfig.SetHighlightBag(nil)
+    end
+end
+
 ClearBagHighlight = function()
-    BagConfig.SetHighlightBag(nil)
+    BagConfig.ClearHighlightRange(0, 4)
+end
+
+ClearBankHighlight = function()
+    local bag = BagConfig.highlightBag
+    if bag == -1 or (bag and bag >= 5 and bag <= 11) then
+        BagConfig.SetHighlightBag(nil)
+    end
 end
 
 function BagConfig.FreeSlots(bag)
@@ -4219,9 +4261,35 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onI
     else
         -- Bank: circular gold FontAwesome university glyph
         -- inside the minimap tracking ring, like the
-        -- Forever header. Display only, no click.
+        -- Forever header. No click, but hovering it lights
+        -- the main bank container's slots blue (the bank
+        -- bags light from the bag row below), with its
+        -- free slots in the tooltip, like the bag bar.
         local iconFrame = CreateFrame("Frame", nil, window)
-        iconFrame:EnableMouse(false)
+        iconFrame:EnableMouse(true)
+        -- Above the MEDIUM drag handle (level 70) so the
+        -- hover reaches the icon, like the Bags settings
+        -- image; registered as a mouse control so a
+        -- closed bank window never eats clicks there.
+        iconFrame:SetFrameStrata("MEDIUM")
+        iconFrame:SetFrameLevel(71)
+        RegisterMouseControl(window, iconFrame)
+        iconFrame:SetScript("OnEnter", function(self)
+            if not WindowIsOpen(window) then return end
+            BagConfig.SetHighlightBag(-1)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Bank")
+            local free, total = BagConfig.FreeSlots(-1)
+            if total > 0 then
+                GameTooltip:AddLine(free .. "/" .. total
+                    .. " free slots", 1, 1, 1)
+            end
+            GameTooltip:Show()
+        end)
+        iconFrame:SetScript("OnLeave", function()
+            BagConfig.ClearHighlightBag(-1)
+            GameTooltip:Hide()
+        end)
         iconFrame:SetWidth(34)
         iconFrame:SetHeight(34)
         iconFrame:SetPoint("TOPLEFT", 6, -51 + (topOffset or 0))
@@ -4374,7 +4442,7 @@ function BagConfig.ToggleMenu()
         configMenu:Show()
     elseif configMenu:IsShown() then
         configMenu:Hide()
-        BagConfig.SetHighlightBag(nil)
+        BagConfig.ClearHighlightRange(0, 4)
         return
     else
         configMenu:Show()
@@ -4546,7 +4614,7 @@ local function CreateMainFrame()
     end)
     frame:SetScript("OnHide", function()
         if configMenu then configMenu:Hide() end
-        BagConfig.SetHighlightBag(nil)
+        BagConfig.ClearHighlightRange(0, 4)
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
         end
@@ -4700,6 +4768,8 @@ StaticPopupDialogs["BAGFOREVER_BUY_BANK_SLOT"] = {
 
 local function CreateBankBagButton(index)
     local button = CreateFrame("Button", nil, bankFrame)
+    -- Bank bag index 1-7 is container 5-11.
+    button.bfContainer = 4 + index
     button:SetWidth(30)
     button:SetHeight(30)
     button:SetBackdrop({
@@ -4801,9 +4871,21 @@ local function CreateBankBagButton(index)
         if not self.invSlot or not WindowIsOpen(bankFrame) then
             return
         end
+        -- Same blue selected-bag slots as the bag bar:
+        -- hovering a bank bag lights every slot of that
+        -- bank bag in the Bank grid (empty slots too).
+        -- An empty purchased slot has no container slots,
+        -- so nothing lights until a bag is equipped.
+        BagConfig.SetHighlightBag(self.bfContainer)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if GetInventoryItemLink("player", self.invSlot) then
             GameTooltip:SetInventoryItem("player", self.invSlot)
+            local free, total =
+                BagConfig.FreeSlots(self.bfContainer)
+            if total > 0 then
+                GameTooltip:AddLine(free .. "/" .. total
+                    .. " free slots", 1, 1, 1)
+            end
         else
             GameTooltip:SetText("Bank bag slot")
         end
@@ -4811,7 +4893,10 @@ local function CreateBankBagButton(index)
     end
     button.UpdateTooltip = BankBagOnEnter
     button:SetScript("OnEnter", BankBagOnEnter)
-    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    button:SetScript("OnLeave", function(self)
+        BagConfig.ClearHighlightBag(self.bfContainer)
+        GameTooltip:Hide()
+    end)
 
     CreateEmptySlotArt(button)
     button.icon = button:CreateTexture(nil, "ARTWORK")
@@ -4844,6 +4929,8 @@ local function CreateBankFrame()
         SyncSecureOverlays(bankFrame)
     end)
     bankFrame:SetScript("OnHide", function()
+        BagConfig.ClearHighlightBag(-1)
+        BagConfig.ClearHighlightRange(5, 11)
         if sortState and sortState.kind == "bank" then
             StopSort("Sort stopped.")
         end
@@ -5090,7 +5177,7 @@ local function InstallHooks()
                 end
             end)
             button:HookScript("OnLeave", function()
-                BagConfig.SetHighlightBag(nil)
+                BagConfig.ClearHighlightBag(bag)
             end)
         end
     end
