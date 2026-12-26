@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.20
+Version: 1.5.21
 
 ## Install
 
@@ -562,3 +562,23 @@ single item; Ctrl+left-click dresses up.
   the Bank window is unchanged. Replace
   BagForever.lua AND BagForever.toc (keep the media
   folder) and /reload.
+
+- 1.5.21: **B** opens the bags again after using the
+  Organization / separate-bags settings. The toggle now
+  follows what is actually on screen instead of only the
+  internal open flag, so if the window state ever desyncs
+  (hidden or faded out while marked open) B reopens it
+  instead of "closing" an invisible window; a really
+  hidden window is shown again right away, even in
+  combat, and a search box left holding focus behind the
+  closed bags no longer eats the B key as typed text.
+  Stock toggle otherwise: B and the bag bar open/close,
+  Shift+B opens, and an open queued for combat end in
+  default (combat-open off) mode is still cancelled by
+  pressing B again. The Organization "Assign to bag"
+  and "Ignore this bag" checkboxes mark again too:
+  every menu row now sits explicitly above the menu
+  panels, the checkboxes toggle on mouse-down with a
+  hover highlight, and a marked row shows its check
+  with a gold label. Replace BagForever.lua AND
+  BagForever.toc (keep the media folder) and /reload.

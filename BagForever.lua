@@ -1,4 +1,4 @@
--- BagForever 1.5.20: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.21: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.20"
+local VERSION = "1.5.21"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -251,13 +251,17 @@ local function WindowIsOpen(window)
     if not window then return true end
     if frame and window == frame then
         -- bagsOpen is the desired state; a queued open in combat
-        -- (default mode) or a visual hide is not really open yet.
+        -- (default mode), a visual hide, or an alpha-0 frame
+        -- whose desired state desynced from what is on screen
+        -- is not really open yet.
         return bagsOpen and frame:IsShown()
             and not visuallyHidden[frame]
+            and frame:GetAlpha() > 0
     end
     if bankFrame and window == bankFrame then
         return bankFrame:IsShown()
             and not visuallyHidden[bankFrame]
+            and bankFrame:GetAlpha() > 0
     end
     return true
 end
@@ -867,6 +871,12 @@ end
 -- interactions are guarded by WindowIsOpen.
 local function SyncBagsWindow()
     if not frame then return end
+    if not bagsOpen and searchBox and searchBox:HasFocus() then
+        -- A search box holding focus behind a closed window
+        -- would eat the B key as typed text instead of
+        -- toggling the bags.
+        searchBox:ClearFocus()
+    end
     if GetDB().useDefault then
         SyncSecureOverlays(frame)
         return
@@ -950,14 +960,16 @@ local function ShowWindow(window)
             pendingShow[frame] = nil
             if not frame:IsShown() then
                 -- Really hidden (default mode toggled in combat,
-                -- or an external hide): the loader restores the
-                -- always-shown state when combat ends, when the
-                -- grid and overlays can fully re-sync.
-                SetBagsNeedsReshow(true)
-                if not InCombatLockdown() then
-                    SetBagsNeedsReshow(false)
-                    frame:Show()
-                end
+                -- or an external hide): show the plain window
+                -- right away, in or out of combat -- the secure
+                -- overlays are UIParent children, so this is not
+                -- a protected action, and waiting for combat end
+                -- left B looking dead (bagsOpen already true, so
+                -- the next press closed instead of opening). The
+                -- loader reshow stays as a fallback if the frame
+                -- somehow still is not shown afterwards.
+                frame:Show()
+                SetBagsNeedsReshow(not frame:IsShown())
             end
             if visuallyHidden[frame] then RestoreVisual(frame) end
             SyncBagsWindow()
@@ -3760,11 +3772,25 @@ local function Toggle()
             .. "/bagforever default to switch back.")
         return
     end
+    -- Stock toggle semantics, from what is actually on
+    -- screen, not only from the bagsOpen flag: if the flag
+    -- and the frame ever desync (external hide, alpha-0
+    -- closed state left behind by the config/separate
+    -- relayout), B must open the bags the player cannot
+    -- see instead of "closing" them again, and close a
+    -- window that is visibly open. The one exception is an
+    -- open queued for combat end in default mode, where B
+    -- cancels the queue like before.
+    local visiblyOpen = frame:IsShown()
+        and not visuallyHidden[frame]
+        and frame:GetAlpha() > 0
+    local queuedOpen = bagsOpen and pendingShow[frame]
+        and InCombatLockdown() and not CombatOpenEnabled()
     if PlaySound then
-        PlaySound(bagsOpen and "igBackPackClose"
-            or "igBackPackOpen")
+        PlaySound((visiblyOpen or queuedOpen)
+            and "igBackPackClose" or "igBackPackOpen")
     end
-    if bagsOpen then
+    if visiblyOpen or queuedOpen then
         HideWindow(frame)
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
@@ -4371,8 +4397,14 @@ function BagConfig.RefreshMenu()
     for _, row in ipairs(BagConfig.checkRows) do
         if BagSetting(BagConfig.selectedBag, row.settingKey) then
             row.check:Show()
+            if row.label then
+                row.label:SetTextColor(1, 0.82, 0)
+            end
         else
             row.check:Hide()
+            if row.label then
+                row.label:SetTextColor(1, 1, 1)
+            end
         end
     end
     if BagConfig.convertRow then
@@ -4467,6 +4499,18 @@ function BagConfig.CreateMenu(window)
         return label
     end
 
+    -- Every clickable menu row sits explicitly above the
+    -- panels (MEDIUM, level 80): relying on inherited
+    -- strata/level left the Assign/Ignore checkboxes
+    -- unclickable in game while the left panel's rows
+    -- worked, so do not leave row layering to defaults.
+    local function RaiseRow(row)
+        row:SetFrameStrata("MEDIUM")
+        row:SetFrameLevel(90)
+        row:EnableMouse(true)
+        row:RegisterForClicks("LeftButtonUp")
+    end
+
     configMenu = CreateFrame("Frame", nil, window)
     configMenu:SetWidth(342)
     configMenu:SetHeight(252)
@@ -4489,6 +4533,7 @@ function BagConfig.CreateMenu(window)
             tile = true, tileSize = 16,
         })
         row:SetBackdropColor(0.02, 0.03, 0.08, 0.95)
+        RaiseRow(row)
         RegisterMouseControl(window, row)
         local label = row:CreateFontString(nil, "OVERLAY",
             "GameFontNormal")
@@ -4548,6 +4593,7 @@ function BagConfig.CreateMenu(window)
         tile = true, tileSize = 16,
     })
     convert:SetBackdropColor(0.02, 0.03, 0.08, 0.95)
+    RaiseRow(convert)
     RegisterMouseControl(window, convert)
     local convertBox = convert:CreateTexture(nil, "ARTWORK")
     convertBox:SetWidth(20)
@@ -4610,6 +4656,12 @@ function BagConfig.CreateMenu(window)
         row:SetHeight(20)
         row:SetPoint("TOPLEFT", 6, y)
         y = y - 21
+        row:SetBackdrop({
+            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+            tile = true, tileSize = 16,
+        })
+        row:SetBackdropColor(0.02, 0.03, 0.08, 0)
+        RaiseRow(row)
         RegisterMouseControl(window, row)
         local box = row:CreateTexture(nil, "ARTWORK")
         box:SetWidth(20)
@@ -4628,7 +4680,24 @@ function BagConfig.CreateMenu(window)
             "GameFontNormal")
         label:SetPoint("LEFT", 24, 0)
         label:SetText(def.label)
-        row:SetScript("OnClick", function()
+        row.label = label
+        -- Toggle on mouse-down, not OnClick: the checkbox
+        -- rows did not mark in game (only the Convert row
+        -- on the left panel worked), and mouse-down cannot
+        -- be lost to a click-up landing off the row or to
+        -- drag recognition on the window behind the menu.
+        -- Hover paints the row so it is obvious the mouse
+        -- is on a live checkbox; a marked row also turns
+        -- its label gold (see RefreshMenu).
+        row:SetScript("OnEnter", function()
+            if not WindowIsOpen(window) then return end
+            row:SetBackdropColor(0.45, 0.36, 0.08, 0.55)
+        end)
+        row:SetScript("OnLeave", function()
+            row:SetBackdropColor(0.02, 0.03, 0.08, 0)
+        end)
+        row:SetScript("OnMouseDown", function(_, mouseButton)
+            if mouseButton ~= "LeftButton" then return end
             if not WindowIsOpen(window) then return end
             BagConfig.SetSetting(BagConfig.selectedBag, def.key,
                 not BagSetting(BagConfig.selectedBag, def.key))
