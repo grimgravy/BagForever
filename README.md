@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.27
+Version: 1.5.28
 
 ## Install
 
@@ -666,3 +666,23 @@ single item; Ctrl+left-click dresses up.
   Sell junk, stock shortcuts and secure Feed Pet
   targeting are unchanged. Replace BagForever.lua AND
   BagForever.toc (keep the media folder) and /reload.
+- 1.5.28: combat refresh throttle, checked against
+  nameplates on for friendly units and enemy
+  units/pets/guardians/totems. BagForever does not
+  scan nameplates or register mouseover/nameplate
+  events, so the plates themselves cost it nothing;
+  what many units in combat do is fire a steady
+  stream of bag/cooldown events (loot, ammo,
+  consumables, trinkets). With the bags open, the
+  scheduled grid/cooldown redraw now runs at most
+  every 0.25s in combat and coalesces in between
+  instead of redrawing the whole grid on the next
+  frame after every event. Opening the bags still
+  refreshes at once, out of combat nothing is
+  throttled, and a closed window still does no
+  redraw work. Categories, Convert to separate/
+  combined bags, blue selected slots, Sort/Sell
+  junk, stock shortcuts and secure Feed Pet
+  targeting are unchanged. Replace BagForever.lua
+  AND BagForever.toc (keep the media folder) and
+  /reload.

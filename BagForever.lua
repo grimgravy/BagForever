@@ -1,4 +1,4 @@
--- BagForever 1.5.27: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.28: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.27"
+local VERSION = "1.5.28"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -147,6 +147,17 @@ local scheduledBankCache = false
 local scheduledCooldowns = false
 local scheduledMoney = false
 local scheduledLockDim = false
+-- 1.5.28: last in-combat scheduled display refresh.
+-- With nameplates up for friendly units and enemy
+-- units/pets/guardians/totems (Alan's photo), combat
+-- fires BAG_UPDATE / BAG_UPDATE_COOLDOWN in a steady
+-- stream (loot, ammo, consumables, trinkets); with
+-- the bags open each one used to redraw the whole
+-- grid on the next frame. Scheduled display work in
+-- combat now runs at most every 0.25s and coalesces
+-- in between; opening the bags still refreshes at
+-- once, and out of combat nothing is throttled.
+local lastCombatDisplayRefresh = 0
 -- Assigned with the loader at the bottom; enables its
 -- OnUpdate only while a drag, a reshow, scheduled
 -- display work, a sort or a sell queue is pending,
@@ -5258,41 +5269,61 @@ local function LoaderOnUpdate()
         scheduledBankCache = false
         UpdateBankCache()
     end
-    local bagsRefreshed, bankRefreshed = false, false
-    if scheduledRefresh then
-        scheduledRefresh = false
-        bagsRefreshed = bagsOpen
-        Refresh()
-    end
-    if scheduledBankRefresh then
-        scheduledBankRefresh = false
-        bankRefreshed = bankFrame and bankFrame:IsShown()
-        RefreshBank()
-    end
-    if scheduledCooldowns then
-        scheduledCooldowns = false
-        if not bagsRefreshed then
-            RefreshCooldowns(frame, buttons)
-        end
-        if not bankRefreshed then
-            RefreshCooldowns(bankFrame, bankButtons)
+    -- 1.5.28: throttle scheduled display work in
+    -- combat (see lastCombatDisplayRefresh). The
+    -- flags stay set while throttled, so the loader
+    -- OnUpdate stays installed and the coalesced
+    -- refresh runs as soon as the interval passes;
+    -- the drag watchdog above is never throttled.
+    local displayDue = true
+    if InCombatLockdown() and (scheduledRefresh
+        or scheduledBankRefresh or scheduledCooldowns
+        or scheduledLockDim or scheduledMoney) then
+        local now = GetTime()
+        if now - lastCombatDisplayRefresh < 0.25 then
+            displayDue = false
+        else
+            lastCombatDisplayRefresh = now
         end
     end
-    if scheduledMoney then
-        scheduledMoney = false
-        if not bagsRefreshed and bagsOpen then
-            UpdateBagsFooter()
+    if displayDue then
+        local bagsRefreshed, bankRefreshed = false, false
+        if scheduledRefresh then
+            scheduledRefresh = false
+            bagsRefreshed = bagsOpen
+            Refresh()
         end
-    end
-    if scheduledLockDim then
-        scheduledLockDim = false
-        if not bagsRefreshed then
-            RefreshDimming(frame, buttons, searchText,
-                bagsFilter, true)
+        if scheduledBankRefresh then
+            scheduledBankRefresh = false
+            bankRefreshed = bankFrame
+                and bankFrame:IsShown()
+            RefreshBank()
         end
-        if not bankRefreshed then
-            RefreshDimming(bankFrame, bankButtons,
-                bankSearchText, bankFilter, true)
+        if scheduledCooldowns then
+            scheduledCooldowns = false
+            if not bagsRefreshed then
+                RefreshCooldowns(frame, buttons)
+            end
+            if not bankRefreshed then
+                RefreshCooldowns(bankFrame, bankButtons)
+            end
+        end
+        if scheduledMoney then
+            scheduledMoney = false
+            if not bagsRefreshed and bagsOpen then
+                UpdateBagsFooter()
+            end
+        end
+        if scheduledLockDim then
+            scheduledLockDim = false
+            if not bagsRefreshed then
+                RefreshDimming(frame, buttons, searchText,
+                    bagsFilter, true)
+            end
+            if not bankRefreshed then
+                RefreshDimming(bankFrame, bankButtons,
+                    bankSearchText, bankFilter, true)
+            end
         end
     end
     UpdateLoaderWatch()
