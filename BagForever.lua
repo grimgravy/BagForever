@@ -1,4 +1,4 @@
--- BagForever 1.5.19: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.20: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.19"
+local VERSION = "1.5.20"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -1396,8 +1396,7 @@ function BagConfig.TotalFreeSlots()
     return free, total
 end
 
-function BagConfig.GetSettings(bag, create)
-    if bag == nil or bag < 0 or bag > 4 then return nil end
+function BagConfig.GetCharacterSettings(create)
     local db = GetDB()
     if not db.bagSettings then
         if not create then return nil end
@@ -1405,17 +1404,41 @@ function BagConfig.GetSettings(bag, create)
     end
     local charKey = BankCacheKey()
     local charSettings = db.bagSettings[charKey]
-    if not charSettings then
-        if not create then return nil end
+    if not charSettings and create then
         charSettings = {}
         db.bagSettings[charKey] = charSettings
     end
+    return charSettings
+end
+
+function BagConfig.GetSettings(bag, create)
+    if bag == nil or bag < 0 or bag > 4 then return nil end
+    local charSettings = BagConfig.GetCharacterSettings(create)
+    if not charSettings then return nil end
     local settings = charSettings[tostring(bag)]
     if not settings and create then
         settings = {}
         charSettings[tostring(bag)] = settings
     end
     return settings
+end
+
+-- "Convert to separate bags" display mode, saved per
+-- character with the Organization assignments: the Bags
+-- window shows one titled panel per equipped bag
+-- (Backpack, Bag 1-4) instead of one flat combined
+-- grid. Search, filters, Sort and Sell junk keep
+-- working across every bag either way.
+function BagConfig.IsSeparateBags()
+    local charSettings = BagConfig.GetCharacterSettings(false)
+    return charSettings and charSettings.separateBags or false
+end
+
+function BagConfig.SetSeparateBags(value)
+    local charSettings = BagConfig.GetCharacterSettings(true)
+    if charSettings then
+        charSettings.separateBags = value and true or nil
+    end
 end
 
 local function BagSetting(bag, key)
@@ -2622,20 +2645,55 @@ local function CollectSlots(bagIds)
 end
 
 -- Lay out a slot grid inside a window scroll area; returns width,
--- free slot count. Flat grid in bag order. The window height is
+-- free slot count. Flat grid in bag order, or -- with
+-- separateBags (the Organization menu's "Convert to
+-- separate bags") -- one titled panel per equipped bag,
+-- stacked in the same scroll area. The window height is
 -- clamped to the screen and the grid scrolls (mouse wheel /
 -- scrollbar) when the content is taller; the scrollbar hides
 -- when everything fits. Geometry (window/scroll size, button
 -- anchors) is only reapplied when the layout signature --
--- bag sizes, columns, dimensions -- actually changes; a
--- content-only refresh just updates the slot visuals.
+-- bag sizes, columns, dimensions, separate/combined --
+-- actually changes; a content-only refresh just updates
+-- the slot visuals (and the separate panels' free counts).
+local SEPARATE = { headerHeight = 24, panelGap = 8,
+    names = { [0] = "Backpack", "Bag 1", "Bag 2",
+        "Bag 3", "Bag 4" } }
 local function LayoutGrid(window, store, slots, slotsSig, text,
-        headerHeight, cols, filter)
+        headerHeight, cols, filter, separateBags)
     local gridWidth = cols * SLOT_SIZE + (cols - 1) * SLOT_GAP
+        + (separateBags and 8 or 0)
     local child = window.scrollChild
 
+    -- Separate mode: group the (already bag-ordered) slots
+    -- into one section per bag that actually has slots, so
+    -- an unequipped bag shows no empty panel.
+    local sections, sectionByBag
     local rows = math.max(1, math.ceil(#slots / cols))
     local contentHeight = rows * SLOT_SIZE + (rows - 1) * SLOT_GAP
+    if separateBags then
+        sections, sectionByBag = {}, {}
+        for _, entry in ipairs(slots) do
+            local section = sectionByBag[entry.bag]
+            if not section then
+                section = { bag = entry.bag, count = 0 }
+                sectionByBag[entry.bag] = section
+                sections[#sections + 1] = section
+            end
+            section.count = section.count + 1
+        end
+        local y = 0
+        for _, section in ipairs(sections) do
+            local sectionRows = math.ceil(section.count / cols)
+            section.y = y
+            section.height = SEPARATE.headerHeight
+                + sectionRows * SLOT_SIZE
+                + (sectionRows - 1) * SLOT_GAP + 6
+            y = y + section.height + SEPARATE.panelGap
+        end
+        contentHeight = math.max(SLOT_SIZE,
+            y - SEPARATE.panelGap)
+    end
 
     -- Clamp the visible grid height to the screen.
     local maxWindowHeight = UIParent:GetHeight() * 0.92
@@ -2650,6 +2708,7 @@ local function LayoutGrid(window, store, slots, slotsSig, text,
         + FOOTER_HEIGHT + PADDING
     local layoutSig = table.concat({
         slotsSig, cols, headerHeight,
+        separateBags and "separate" or "combined",
         math.floor(width * 100 + 0.5),
         math.floor(height * 100 + 0.5),
         math.floor(contentHeight * 100 + 0.5),
@@ -2676,26 +2735,114 @@ local function LayoutGrid(window, store, slots, slotsSig, text,
             else scrollBar:Hide() end
         end
         local maxScroll = math.max(0, contentHeight - visibleHeight)
-        if scroll:GetVerticalScroll() > maxScroll then
+        if window.bfSeparateMode ~= separateBags then
+            -- Mode just flipped: start from the top so the
+            -- first bag panel (or combined grid) is what
+            -- the player sees, not a stale scroll offset.
+            window.bfSeparateMode = separateBags
+            scroll:SetVerticalScroll(0)
+        elseif scroll:GetVerticalScroll() > maxScroll then
             scroll:SetVerticalScroll(maxScroll)
         end
         window.bfButtonMap = {}
+    end
+
+    -- Separate-bag panels: plain mouse-disabled backdrops
+    -- with a title/free-slots header, pooled per window and
+    -- hidden again in combined mode (and on the bank,
+    -- which never passes separateBags). They sit at the
+    -- scroll child's own frame level, below the slot
+    -- buttons, and never eat a click.
+    if separateBags then
+        window.bfBagSectionPanels =
+            window.bfBagSectionPanels or {}
+        for index, section in ipairs(sections) do
+            local panel = window.bfBagSectionPanels[index]
+            if not panel then
+                panel = CreateFrame("Frame", nil, child)
+                panel:SetFrameLevel(child:GetFrameLevel())
+                panel:EnableMouse(false)
+                panel:SetBackdrop({
+                    bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+                    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                    tile = true, tileSize = 16, edgeSize = 10,
+                    insets = { left = 3, right = 3,
+                        top = 3, bottom = 3 },
+                })
+                panel:SetBackdropColor(0.03, 0.025, 0.02, 0.85)
+                panel:SetBackdropBorderColor(
+                    0.48, 0.38, 0.19, 0.9)
+                panel.title = panel:CreateFontString(nil,
+                    "OVERLAY", "GameFontNormal")
+                panel.title:SetPoint("TOPLEFT", 8, -5)
+                panel.title:SetTextColor(1, 0.82, 0)
+                panel.freeText = panel:CreateFontString(nil,
+                    "OVERLAY", "GameFontNormalSmall")
+                panel.freeText:SetPoint("TOPRIGHT", -8, -6)
+                panel.freeText:SetTextColor(0.75, 0.75, 0.75)
+                window.bfBagSectionPanels[index] = panel
+                -- New header text joins the window; rebuild
+                -- the cached text-region list on next hide.
+                window.bfTextRegions = nil
+            end
+            if layoutChanged then
+                panel:ClearAllPoints()
+                panel:SetPoint("TOPLEFT", child, "TOPLEFT",
+                    0, -section.y)
+                panel:SetWidth(gridWidth)
+                panel:SetHeight(section.height)
+            end
+            local name = SEPARATE.names[section.bag]
+                or ("Bag " .. section.bag)
+            if panel.bfTitle ~= name then
+                panel.bfTitle = name
+                panel.title:SetText(name)
+            end
+            local free, total = BagConfig.FreeSlots(section.bag)
+            local freeText = free .. "/" .. total .. " free"
+            if panel.bfFreeText ~= freeText then
+                panel.bfFreeText = freeText
+                panel.freeText:SetText(freeText)
+            end
+            if not panel:IsShown() then panel:Show() end
+        end
+        for i = #sections + 1, #window.bfBagSectionPanels do
+            local panel = window.bfBagSectionPanels[i]
+            if panel:IsShown() then panel:Hide() end
+        end
+    elseif window.bfBagSectionPanels then
+        for _, panel in ipairs(window.bfBagSectionPanels) do
+            if panel:IsShown() then panel:Hide() end
+        end
     end
 
     -- Place plain slot buttons (pooled; secure overlay
     -- attributes are set by UpdateButton, structural
     -- refresh never runs in combat).
     local free = 0
+    local bagCounters = {}
     for index, entry in ipairs(slots) do
         local button = store[index]
             or CreateSlotButton(child, store, index)
         if layoutChanged then
-            local col = (index - 1) % cols
-            local row = math.floor((index - 1) / cols)
+            local col, y
+            if separateBags then
+                local counter = bagCounters[entry.bag] or 0
+                bagCounters[entry.bag] = counter + 1
+                col = counter % cols
+                y = sectionByBag[entry.bag].y
+                    + SEPARATE.headerHeight
+                    + math.floor(counter / cols)
+                        * (SLOT_SIZE + SLOT_GAP)
+            else
+                col = (index - 1) % cols
+                y = math.floor((index - 1) / cols)
+                    * (SLOT_SIZE + SLOT_GAP)
+            end
             button:ClearAllPoints()
             button:SetPoint("TOPLEFT", child, "TOPLEFT",
-                col * (SLOT_SIZE + SLOT_GAP),
-                -row * (SLOT_SIZE + SLOT_GAP))
+                (separateBags and 4 or 0)
+                    + col * (SLOT_SIZE + SLOT_GAP), -y)
             window.bfButtonMap[entry.bag .. ":" .. entry.slot] =
                 button
         end
@@ -2816,8 +2963,12 @@ local function Refresh()
     local hoverLink = hoveredButton and hoveredButton.link
     local hoverCount = hoveredButton
         and hoveredButton.bfCountValue
+    local separateBags = BagConfig.IsSeparateBags()
     local cols
-    if total <= 40 then
+    if separateBags or total <= 40 then
+        -- Separate panels are one bag wide (8 columns,
+        -- like a stock bag window) instead of the wide
+        -- combined grid.
         cols = 8
     elseif total <= 80 then
         cols = 10
@@ -2825,7 +2976,8 @@ local function Refresh()
         cols = 12
     end
     local width, free = LayoutGrid(frame, buttons, slots,
-        slotsSig, searchText, HEADER_HEIGHT, cols, bagsFilter)
+        slotsSig, searchText, HEADER_HEIGHT, cols, bagsFilter,
+        separateBags)
     frame.bfSlotsSig = slotsSig
     frame.bfFreeSlots = free
     frame.bfTotalSlots = total
@@ -4223,6 +4375,39 @@ function BagConfig.RefreshMenu()
             row.check:Hide()
         end
     end
+    if BagConfig.convertRow then
+        local separate = BagConfig.IsSeparateBags()
+        BagConfig.convertRow.label:SetText(separate
+            and "Convert to combined bags"
+            or "Convert to separate bags")
+        if separate then
+            BagConfig.convertRow.check:Show()
+        else
+            BagConfig.convertRow.check:Hide()
+        end
+    end
+end
+
+-- Toggle combined <-> separate bag panels (see
+-- BagConfig.IsSeparateBags). Plain display state only:
+-- no item moves, and the structural relayout defers to
+-- combat end through Refresh like every other layout
+-- change, so toggling in combat is safe.
+function BagConfig.ToggleSeparateBags()
+    if GetDB().useDefault then
+        Print("Default game bags are enabled. "
+            .. "/bagforever default to switch back.")
+        return
+    end
+    local separate = not BagConfig.IsSeparateBags()
+    BagConfig.SetSeparateBags(separate)
+    bagsDirty = true
+    if frame and bagsOpen then Refresh() end
+    BagConfig.RefreshMenu()
+    Print(separate
+        and "Separate bags ON: one panel per bag. "
+            .. "Convert back in Bag Settings."
+        or "Combined bags ON: one grid for every bag.")
 end
 
 function BagConfig.ToggleMenu()
@@ -4284,12 +4469,12 @@ function BagConfig.CreateMenu(window)
 
     configMenu = CreateFrame("Frame", nil, window)
     configMenu:SetWidth(342)
-    configMenu:SetHeight(232)
+    configMenu:SetHeight(252)
     configMenu:SetPoint("TOPLEFT", window, "TOPLEFT", 8, -112)
     configMenu:EnableMouse(false)
     configMenu:Hide()
 
-    local left = Panel(150, 232)
+    local left = Panel(150, 252)
     left:SetPoint("TOPLEFT", configMenu, "TOPLEFT", 0, 0)
     Heading(left, "Organization", -10)
     local bagNames = { [0] = "Backpack", "Bag 1", "Bag 2",
@@ -4350,6 +4535,63 @@ function BagConfig.CreateMenu(window)
         row:SetScript("OnClick", Select)
         BagConfig.bagRows[bag] = row
     end
+    -- "Convert to separate bags", like the reference
+    -- photo's last Organization row: toggles one titled
+    -- panel per bag instead of the combined grid (and
+    -- back, relabelled "Convert to combined bags").
+    local convert = CreateFrame("Button", nil, left)
+    convert:SetWidth(138)
+    convert:SetHeight(34)
+    convert:SetPoint("TOPLEFT", 6, -168)
+    convert:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        tile = true, tileSize = 16,
+    })
+    convert:SetBackdropColor(0.02, 0.03, 0.08, 0.95)
+    RegisterMouseControl(window, convert)
+    local convertBox = convert:CreateTexture(nil, "ARTWORK")
+    convertBox:SetWidth(20)
+    convertBox:SetHeight(20)
+    convertBox:SetPoint("LEFT", 0, 0)
+    convertBox:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
+    local convertCheck = convert:CreateTexture(nil, "OVERLAY")
+    convertCheck:SetWidth(20)
+    convertCheck:SetHeight(20)
+    convertCheck:SetPoint("LEFT", 0, 0)
+    convertCheck:SetTexture(
+        "Interface\\Buttons\\UI-CheckBox-Check")
+    convertCheck:Hide()
+    convert.check = convertCheck
+    local convertLabel = convert:CreateFontString(nil,
+        "OVERLAY", "GameFontNormalSmall")
+    convertLabel:SetPoint("LEFT", 24, 0)
+    convertLabel:SetWidth(110)
+    convertLabel:SetJustifyH("LEFT")
+    convert.label = convertLabel
+    convert:SetScript("OnEnter", function(self)
+        if not WindowIsOpen(window) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 196, 0)
+        if BagConfig.IsSeparateBags() then
+            GameTooltip:SetText("Convert to combined bags")
+            GameTooltip:AddLine(
+                "Show every bag in one combined grid.",
+                1, 1, 1, true)
+        else
+            GameTooltip:SetText("Convert to separate bags")
+            GameTooltip:AddLine(
+                "Show one panel per bag: Backpack, "
+                .. "Bag 1-4.", 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end)
+    convert:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    convert:SetScript("OnClick", function()
+        if not WindowIsOpen(window) then return end
+        BagConfig.ToggleSeparateBags()
+    end)
+    BagConfig.convertRow = convert
     local hint = left:CreateFontString(nil, "OVERLAY",
         "GameFontNormalSmall")
     hint:SetPoint("BOTTOMLEFT", 10, 10)
@@ -4358,7 +4600,7 @@ function BagConfig.CreateMenu(window)
     hint:SetTextColor(0.7, 0.7, 0.7)
     hint:SetText("Assignments apply when you click Sort.")
 
-    local right = Panel(188, 232)
+    local right = Panel(188, 252)
     right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, 0)
     Heading(right, "Assign to bag:", -10)
     local y = -32
@@ -5434,6 +5676,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         DeferOrRun(ApplyCombatOpenMode, "combatOpenMode")
     elseif msg == "config" or msg == "settings" then
         BagConfig.ToggleMenu()
+    elseif msg == "separate" or msg == "combined" then
+        BagConfig.ToggleSeparateBags()
     elseif msg == "sort" then
         StartSort("bags")
     elseif msg == "sortbank" then
@@ -5442,6 +5686,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         Print("version " .. VERSION .. " - " .. REPO_URL)
     elseif msg == "help" then
         Print("/bagforever - toggle | config - bag settings | "
+            .. "separate - separate/combined bags | "
             .. "sort - sort bags | "
             .. "sortbank - sort bank | reset - position | "
             .. "default - default bags | combatopen - open in "

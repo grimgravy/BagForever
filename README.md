@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.19
+Version: 1.5.20
 
 ## Install
 
@@ -120,7 +120,17 @@ Version: 1.5.19
   like the reference photo: the bag selected in the
   Organization menu while it is open, or the bag hovered
   on the bag bar. Closing the menu/bags or leaving the
-  bag-bar bag clears the highlight.
+  bag-bar bag clears the highlight. The last
+  Organization row, **Convert to separate bags** (like
+  the reference photo), switches the Bags window from
+  one combined grid to one titled panel per equipped
+  bag (Backpack, Bag 1-4, each with its free/total
+  slots), stacked in the same window; the row then
+  reads **Convert to combined bags** to switch back.
+  The choice is saved per character, and search,
+  filters, Sort, Sell junk and the blue selected-slot
+  highlight keep working across every bag in both
+  modes. The Bank window is unchanged.
 - Footer shows your gold and free/total slots, marked with a
   gold FontAwesome grid icon, plus **Sort** (merge stacks,
   then order by category, quality and name, empty slots
@@ -195,6 +205,7 @@ Version: 1.5.19
 
 - `/bagforever` or `/bforever` — open/close the bags window
 - `/bagforever config` — open/close the Bag Settings (Organization) menu
+- `/bagforever separate` — toggle separate bag panels / combined grid
 - `/bagforever sort` — sort bags
 - `/bagforever sortbank` — sort bank
 - `/bagforever reset` — reset window positions and scale
@@ -537,3 +548,17 @@ single item; Ctrl+left-click dresses up.
   junk, stock shortcuts and secure Feed Pet targeting
   are unchanged. Replace BagForever.lua AND
   BagForever.toc (keep the media folder) and /reload.
+
+- 1.5.20: "Convert to separate bags" in the Bag
+  Settings (Organization) menu, like the reference
+  photo. The last Organization row switches the Bags
+  window between one combined grid and one titled
+  panel per equipped bag (Backpack, Bag 1-4, each with
+  its free/total slots), saved per character;
+  `/bagforever separate` toggles it too. Search,
+  category filters on top, Sort/Sell junk, blue
+  selected-slot highlight, stock shortcuts and secure
+  Feed Pet targeting work the same in both modes, and
+  the Bank window is unchanged. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.
