@@ -1,4 +1,4 @@
--- BagForever 1.5.14: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.15: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.14"
+local VERSION = "1.5.15"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -270,6 +270,13 @@ local function UpdateHoverCursor()
         lastCursorKey = nil
         return
     end
+    if InRepairMode and InRepairMode() then
+        -- The repair hammer is the game's cursor; never
+        -- replace it with the sell/inspect cursor.
+        cursorSetByUs = false
+        lastCursorKey = nil
+        return
+    end
     local button = hoveredButton
     if button and not SlotWindowIsOpen(button) then
         hoveredButton = nil
@@ -279,9 +286,8 @@ local function UpdateHoverCursor()
     if button and button.bag and button.link then
         if IsControlKeyDown() and not IsShiftKeyDown()
             and not IsAltKeyDown() then
-            local _, _, _, _, equipLoc =
-                GetCachedItemInfo(button.link)
-            if equipLoc and equipLoc ~= "" then
+            if not IsDressableItem
+                or IsDressableItem(button.link) then
                 desired = "inspect"
             end
         end
@@ -913,7 +919,10 @@ local function VisualHide(window)
     elseif window == bankFrame and bankSearchBox then
         bankSearchBox:ClearFocus()
     end
-    GameTooltip:Hide()
+    local tooltipOwner = GameTooltip:GetOwner()
+    if tooltipOwner and tooltipOwner.bfWindow == window then
+        GameTooltip:Hide()
+    end
 end
 
 local function ShowWindow(window)
@@ -1020,7 +1029,10 @@ local function HideWindow(window)
     if window == frame then
         bagsOpen = false
         if searchBox then searchBox:ClearFocus() end
-        GameTooltip:Hide()
+        local tooltipOwner = GameTooltip:GetOwner()
+        if tooltipOwner and tooltipOwner.bfWindow == frame then
+            GameTooltip:Hide()
+        end
         if CombatOpenEnabled() and not GetDB().useDefault then
             SyncBagsWindow()
             return
@@ -1725,6 +1737,25 @@ local function ButtonPreClick(self, mouseButton)
     -- at combat end). Slot data lives on the plain button.
     local plain = self.plainButton or self
     if not SlotWindowIsOpen(plain) then return end
+    if self.plainButton and overlaysStale[plain.bfWindow] then
+        -- Invisible overlay left at the old position by a
+        -- move/scale in combat: no insecure click action
+        -- there (pickup/link/split/sell). The secure
+        -- right-click handler itself cannot be blocked in
+        -- combat; that tradeoff is documented at the top.
+        return
+    end
+    if InRepairMode and InRepairMode() then
+        -- Repair cursor at a merchant: clicking a bag/bank
+        -- item repairs it, like the default bags. It must
+        -- never pick the item up or sell it instead. The
+        -- secure handler is inert here (type1 nil, type2
+        -- cleared by the merchant context).
+        if plain.link and RepairCursorItem then
+            RepairCursorItem()
+        end
+        return
+    end
     -- Spell targeting wins over every other slot click, like
     -- the default bags: Feed Pet, Disenchant, Pick Lock, an
     -- enchanting scroll, a poison/sharpening stone and the
@@ -1986,7 +2017,10 @@ local function ButtonPreClick(self, mouseButton)
 
     if ctrlOnly and mouseButton == "LeftButton"
         and plain.link then
-        DressUpItemLink(plain.link)
+        if not IsDressableItem
+            or IsDressableItem(plain.link) then
+            DressUpItemLink(plain.link)
+        end
         return
     end
 
@@ -2065,14 +2099,16 @@ end
 local function ButtonPostClick(self, mouseButton)
     local plain = self.plainButton or self
     local overlay = plain.secureOverlay
-    if overlay and overlay.bfTargetingStop
-        and not InCombatLockdown() then
+    if overlay and overlay.bfTargetingStop then
         -- Combat starting between PreClick and PostClick
-        -- keeps the flag (and the "stop" attributes) until
-        -- a later click's PostClick can restore them; the
-        -- right-click PreClick sync heals type2 meanwhile.
-        overlay.bfTargetingStop = nil
-        do
+        -- cannot rewrite the "stop" attributes then, so
+        -- the restore is deferred to combat end (coalesced
+        -- per overlay) instead of leaving type2="stop" on
+        -- the slot, which made plain right-click do
+        -- nothing for the rest of that combat.
+        local function RestoreTargetingStop()
+            if not overlay.bfTargetingStop then return end
+            overlay.bfTargetingStop = nil
             overlay.bfAttrType2 = RightClickType2()
             overlay:SetAttribute("type2",
                 overlay.bfAttrType2)
@@ -2085,6 +2121,8 @@ local function ButtonPostClick(self, mouseButton)
                     prefix .. "type2", noop)
             end
         end
+        DeferOrRun(RestoreTargetingStop,
+            "targetingStop:" .. tostring(overlay))
     end
 end
 
@@ -2096,13 +2134,17 @@ local function ButtonOnEnter(self)
     -- plain slot at the new position hovers normally.
     if self.plainButton and overlaysStale[plain.bfWindow] then
         if hoveredButton == plain then hoveredButton = nil end
-        GameTooltip:Hide()
+        if GameTooltip:GetOwner() == plain then
+            GameTooltip:Hide()
+        end
         UpdateHoverCursor()
         return
     end
     if not SlotWindowIsOpen(plain) then
         if hoveredButton == plain then hoveredButton = nil end
-        GameTooltip:Hide()
+        if GameTooltip:GetOwner() == plain then
+            GameTooltip:Hide()
+        end
         UpdateHoverCursor()
         return
     end
@@ -2200,17 +2242,23 @@ local function CreateSlotButton(parent, store, index)
     button:SetScript("OnDragStart", function(self)
         if self.bag and SlotWindowIsOpen(self)
             and not (SpellIsTargeting
-                and SpellIsTargeting()) then
+                and SpellIsTargeting())
+            and not (InRepairMode and InRepairMode()) then
             PickupContainerItem(self.bag, self.slot)
         end
     end)
     button:SetScript("OnReceiveDrag", function(self)
         if self.bag and SlotWindowIsOpen(self)
             and not (SpellIsTargeting
-                and SpellIsTargeting()) then
+                and SpellIsTargeting())
+            and not (InRepairMode and InRepairMode()) then
             PickupContainerItem(self.bag, self.slot)
         end
     end)
+    -- GameTooltip refreshes its owner through this while
+    -- hovering (charges/cooldown/durability text), like
+    -- the stock container buttons.
+    button.UpdateTooltip = ButtonOnEnter
     button:SetScript("OnEnter", ButtonOnEnter)
     button:SetScript("OnLeave", ButtonOnLeave)
 
@@ -2299,16 +2347,20 @@ local function CreateSlotButton(parent, store, index)
     overlay:SetScript("OnDragStart", function(self)
         local plain = self.plainButton
         if plain.bag and SlotWindowIsOpen(plain)
+            and not overlaysStale[plain.bfWindow]
             and not (SpellIsTargeting
-                and SpellIsTargeting()) then
+                and SpellIsTargeting())
+            and not (InRepairMode and InRepairMode()) then
             PickupContainerItem(plain.bag, plain.slot)
         end
     end)
     overlay:SetScript("OnReceiveDrag", function(self)
         local plain = self.plainButton
         if plain.bag and SlotWindowIsOpen(plain)
+            and not overlaysStale[plain.bfWindow]
             and not (SpellIsTargeting
-                and SpellIsTargeting()) then
+                and SpellIsTargeting())
+            and not (InRepairMode and InRepairMode()) then
             PickupContainerItem(plain.bag, plain.slot)
         end
     end)
@@ -2791,6 +2843,21 @@ local function SellJunk()
         Print("Open a merchant to sell junk.")
         return
     end
+    if sortState then
+        Print("Wait for Sort to finish first.")
+        return
+    end
+    if (SpellIsTargeting and SpellIsTargeting())
+        or (InRepairMode and InRepairMode())
+        or CursorHasItem() then
+        -- Selling on a timer while a spell/repair cursor
+        -- is waiting, or with an item held, could complete
+        -- the targeting, sell/swap the held item, or hit
+        -- the blocked-action popup.
+        Print("Put the cursor item down / finish "
+            .. "targeting first.")
+        return
+    end
     wipe(sellQueue)
     for bag = 0, 4 do
         local size = GetContainerNumSlots(bag) or 0
@@ -2900,6 +2967,18 @@ local function StartSort(kind)
         Print("Wait for Sell junk to finish first.")
         return
     end
+    if GetDB().useDefault then
+        Print("BagForever is disabled (default bags on). "
+            .. "/bagforever default to switch back.")
+        return
+    end
+    if (SpellIsTargeting and SpellIsTargeting())
+        or (InRepairMode and InRepairMode())
+        or CursorHasItem() then
+        Print("Put the cursor item down / finish "
+            .. "targeting first.")
+        return
+    end
     local bagIds
     if kind == "bank" then
         if not bankOpen or not bankFrame or not bankFrame:IsShown() then
@@ -2963,6 +3042,14 @@ local function SortTick()
     if not sortState then return end
     if InCombatLockdown() then
         StopSort("Sort stopped: entered combat.")
+        return
+    end
+    if (SpellIsTargeting and SpellIsTargeting())
+        or (InRepairMode and InRepairMode()) then
+        -- PickupContainerItem would lose the targeting /
+        -- repair cursor (and can be blocked while a spell
+        -- targets an item).
+        StopSort("Sort stopped: cursor is busy.")
         return
     end
     local now = GetTime()
@@ -3120,7 +3207,19 @@ end
 
 local function SellTick()
     if #sellQueue == 0 then return end
-    if InCombatLockdown() then return end
+    if InCombatLockdown() then
+        -- Stop, do not pause-and-resume after combat.
+        wipe(sellQueue)
+        Print("Sell junk stopped: entered combat.")
+        return
+    end
+    if (SpellIsTargeting and SpellIsTargeting())
+        or (InRepairMode and InRepairMode())
+        or CursorHasItem() then
+        wipe(sellQueue)
+        Print("Sell junk stopped: cursor is busy.")
+        return
+    end
     if GetTime() < sellTimer then return end
     sellTimer = GetTime() + 0.15
     if not (MerchantFrame and MerchantFrame:IsShown()) then
@@ -3212,6 +3311,18 @@ local function RestoreBankPosition()
 end
 
 local function Toggle()
+    if not frame then return end
+    if GetDB().useDefault then
+        -- Slash toggle while default bags are on must not
+        -- flip bagsOpen behind the really-hidden frame.
+        Print("Default game bags are enabled. "
+            .. "/bagforever default to switch back.")
+        return
+    end
+    if PlaySound then
+        PlaySound(bagsOpen and "igBackPackClose"
+            or "igBackPackOpen")
+    end
     if bagsOpen then
         HideWindow(frame)
         if sortState and sortState.kind == "bags" then
@@ -3904,7 +4015,9 @@ StaticPopupDialogs["BAGFOREVER_BUY_BANK_SLOT"] = {
     button1 = YES,
     button2 = NO,
     OnAccept = function()
-        PurchaseSlot()
+        -- The popup can outlive walking away from the
+        -- banker; never buy outside a bank session.
+        if bankOpen then PurchaseSlot() end
     end,
     timeout = 0,
     whileDead = 1,
@@ -3930,27 +4043,87 @@ local function CreateBankBagButton(index)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
     button:SetScript("OnClick", function(self, mouseButton)
-        -- Plain left-click only, like the stock bank bag
-        -- slots: right-click and modified clicks are inert
-        -- instead of picking the bag up.
+        if not self.invSlot or not WindowIsOpen(bankFrame) then
+            return
+        end
+        if SpellIsTargeting and SpellIsTargeting() then
+            return
+        end
+        if InRepairMode and InRepairMode() then
+            if GetInventoryItemLink("player", self.invSlot)
+                and RepairCursorItem then
+                RepairCursorItem()
+            end
+            return
+        end
+        local shiftOnly = IsShiftKeyDown()
+            and not IsControlKeyDown() and not IsAltKeyDown()
+        if shiftOnly and mouseButton == "LeftButton" then
+            -- Shift+left-click links/copies the bank bag,
+            -- same priority as the item slots: chat first,
+            -- then Auctionator Buy, then auction Browse.
+            local link = GetInventoryItemLink(
+                "player", self.invSlot)
+            if not link then return end
+            local editBox = ChatEdit_GetActiveWindow
+                and ChatEdit_GetActiveWindow()
+            if editBox then
+                ChatEdit_InsertLink(link)
+                return
+            end
+            local itemName = ItemName(link)
+            local atrSearch = Atr_Search_Box
+            if itemName and atrSearch and atrSearch.IsVisible
+                and atrSearch:IsVisible() then
+                atrSearch:SetText(itemName)
+                if atrSearch.HighlightText then
+                    atrSearch:HighlightText()
+                end
+                if atrSearch.SetFocus then
+                    atrSearch:SetFocus()
+                end
+                return
+            end
+            local browseName = BrowseName
+                or AuctionFrameBrowseName
+            if itemName and browseName
+                and browseName.IsVisible
+                and browseName:IsVisible() then
+                browseName:SetText(itemName)
+                if browseName.HighlightText then
+                    browseName:HighlightText()
+                end
+                if browseName.SetFocus then
+                    browseName:SetFocus()
+                end
+            end
+            return
+        end
+        -- Plain left-click picks the bag up; right-click
+        -- and every other modified click are inert.
         if mouseButton == "LeftButton"
             and not IsShiftKeyDown() and not IsControlKeyDown()
-            and not IsAltKeyDown()
-            and self.invSlot and WindowIsOpen(bankFrame) then
+            and not IsAltKeyDown() then
             PickupInventoryItem(self.invSlot)
         end
     end)
     button:SetScript("OnDragStart", function(self)
-        if self.invSlot and WindowIsOpen(bankFrame) then
+        if self.invSlot and WindowIsOpen(bankFrame)
+            and not (SpellIsTargeting
+                and SpellIsTargeting())
+            and not (InRepairMode and InRepairMode()) then
             PickupInventoryItem(self.invSlot)
         end
     end)
     button:SetScript("OnReceiveDrag", function(self)
-        if self.invSlot and WindowIsOpen(bankFrame) then
+        if self.invSlot and WindowIsOpen(bankFrame)
+            and not (SpellIsTargeting
+                and SpellIsTargeting())
+            and not (InRepairMode and InRepairMode()) then
             PickupInventoryItem(self.invSlot)
         end
     end)
-    button:SetScript("OnEnter", function(self)
+    local function BankBagOnEnter(self)
         if not self.invSlot or not WindowIsOpen(bankFrame) then
             return
         end
@@ -3961,7 +4134,9 @@ local function CreateBankBagButton(index)
             GameTooltip:SetText("Bank bag slot")
         end
         GameTooltip:Show()
-    end)
+    end
+    button.UpdateTooltip = BankBagOnEnter
+    button:SetScript("OnEnter", BankBagOnEnter)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     CreateEmptySlotArt(button)
@@ -4511,6 +4686,11 @@ SLASH_BAGFOREVER1 = "/bagforever"
 SLASH_BAGFOREVER2 = "/bforever"
 SlashCmdList["BAGFOREVER"] = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+    if msg ~= "version" and msg ~= "help" and msg ~= "debug"
+        and (not frame or not bankFrame) then
+        Print("still loading, try again in a moment.")
+        return
+    end
     if msg == "reset" then
         local db = GetDB()
         db.point, db.relativePoint, db.x, db.y, db.scale = nil, nil, nil, nil, nil

@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.14
+Version: 1.5.15
 
 ## Install
 
@@ -76,8 +76,11 @@ Version: 1.5.14
   do nothing, exactly like the default bags. Hover for the normal
   item tooltip, with the default context cursors: the sell
   (coin bag) cursor over a sellable item at a merchant, and the
-  inspect (magnifier) cursor while Ctrl is held over an
-  equippable item.
+  inspect (magnifier) cursor while Ctrl is held over a
+  dressable item. With the merchant repair cursor active,
+  clicking a bag/bank item repairs it instead of picking
+  it up or selling it, and the repair hammer cursor is
+  never replaced by the sell/inspect cursor.
 - **Item quantities in the tooltip**: hovering a slot in the
   Bags or Bank window appends "Bags: X", "Bank: Y" and
   "Total: Z" for that item. Bags are counted live; the bank
@@ -148,7 +151,9 @@ Version: 1.5.14
   tooltips work as in the bags; Alt+click does nothing,
   like the default bank.
 - The row under the search box shows your seven bank bag slots:
-  drop a bag onto an empty purchased slot to equip it there.
+  drop a bag onto an empty purchased slot to equip it there,
+  and Shift+left-click a bank bag to link/copy it like an
+  item slot.
   Slots you have not bought yet are dark.
 - **Sort** button in the bank footer sorts the bank like
   the bags Sort button.
@@ -433,3 +438,26 @@ single item; Ctrl+left-click dresses up.
   "stop" action without then using the item. Replace
   BagForever.lua AND BagForever.toc (keep the media
   folder) and /reload.
+
+- 1.5.15: audit fixes. The merchant repair cursor now
+  repairs a clicked bag/bank item instead of picking it
+  up or selling it, and hovering no longer replaces the
+  repair hammer with the sell/inspect cursor; Ctrl
+  dress-up/inspect only applies to dressable items.
+  Sort and Sell junk refuse/stop while a spell or repair
+  cursor is waiting or an item is held, and Sell junk
+  stops (instead of pausing and resuming) when combat
+  starts. Cancelling spell targeting with right-click
+  no longer leaves the slot's right-click dead for the
+  rest of a combat that starts mid-click. Invisible
+  secure slots left at the old position by a move/scale
+  in combat no longer take insecure clicks/drags there.
+  Shift+left-click links a bank bag from the bank bag
+  row, tooltips refresh while hovering like the stock
+  bags, the Buy slot confirmation cannot buy after
+  leaving the banker, /bagforever and sort no longer
+  flip state while default bags are enabled, and B / the
+  bag bar play the stock backpack open/close sound.
+  Sort, Sell junk, stock shortcuts and secure Feed Pet
+  targeting are unchanged. Replace BagForever.lua AND
+  BagForever.toc (keep the media folder) and /reload.
