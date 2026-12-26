@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.13
+Version: 1.5.14
 
 ## Install
 
@@ -417,3 +417,19 @@ single item; Ctrl+left-click dresses up.
   during that click no longer starts a drag pickup
   either. Replace BagForever.lua AND BagForever.toc
   (keep the media folder) and /reload.
+
+- 1.5.14: spell targeting fixed properly, with no
+  blocked-action popup. 1.5.13 completed Feed Pet /
+  Disenchant-style targeting from addon code, which
+  the client blocks as a protected action
+  ("BagForever has been blocked from an action only
+  available to the Blizzard UI"). Now the secure slot
+  handler does it: each slot presets the secure
+  target-bag/target-slot attributes, so left-clicking
+  the food/item while the glowing cursor waits feeds
+  the pet (or disenchants, picks the lock, applies
+  the scroll/stone) at that exact slot, in combat
+  too, and right-clicking cancels through the secure
+  "stop" action without then using the item. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.

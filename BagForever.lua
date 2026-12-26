@@ -1,4 +1,4 @@
--- BagForever 1.5.13: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.14: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.13"
+local VERSION = "1.5.14"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -1552,11 +1552,32 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
                 overlay:SetAttribute("type2", mode)
             end
             if overlay.bfAttrBag ~= bag
-                or overlay.bfAttrSlot ~= slot then
+                or overlay.bfAttrSlot ~= slot
+                or not overlay.bfAttrTarget then
                 overlay.bfAttrBag = bag
                 overlay.bfAttrSlot = slot
+                overlay.bfAttrTarget = true
                 overlay:SetAttribute("bag", bag)
                 overlay:SetAttribute("slot", slot)
+                -- Spell targeting (Feed Pet, Disenchant,
+                -- Pick Lock, scrolls, stones) is completed
+                -- by the secure handler itself: after the
+                -- main type processing it targets a pending
+                -- item spell at target-bag/target-slot.
+                -- The "1" suffix scopes that to left clicks
+                -- (modified left clicks fall back to it, as
+                -- stock targeting wins over modifiers), so
+                -- a right click never feeds/disenchants.
+                -- Preset here, out of combat, it also works
+                -- in combat with no attribute change then.
+                -- Calling UseContainerItem from PreClick
+                -- instead is a protected action while a
+                -- spell is targeting an item and the client
+                -- blocks it ("BagForever has been blocked
+                -- from an action only available to the
+                -- Blizzard UI", 1.5.13).
+                overlay:SetAttribute("target-bag1", bag)
+                overlay:SetAttribute("target-slot1", slot)
             end
         end
     end
@@ -1707,44 +1728,48 @@ local function ButtonPreClick(self, mouseButton)
     -- Spell targeting wins over every other slot click, like
     -- the default bags: Feed Pet, Disenchant, Pick Lock, an
     -- enchanting scroll, a poison/sharpening stone and the
-    -- like leave a glowing cursor waiting for an item, and
-    -- the stock container button answers that click with
-    -- UseContainerItem(bag, slot), which targets the pending
-    -- spell at this exact item (it does not use/equip/sell
-    -- it). Without this branch the left click fell through
-    -- to PickupContainerItem below, picking the food up and
-    -- losing the targeting, so Feed Pet could never be fed
-    -- from BagForever. SpellCanTargetItem() is the 3.3.5
-    -- test for "the pending spell wants an item"; a spell
-    -- waiting for a unit/ground target is left waiting on a
-    -- left click, exactly like stock. Right-click cancels
-    -- the targeting like stock -- but the secure overlay's
-    -- type2="item" handler runs after PreClick, so out of
-    -- combat it is neutralised for this one click (restored
-    -- in ButtonPostClick) or cancelling would then use the
-    -- item. In combat SetAttribute is protected, so the
-    -- cancel is skipped there and the secure item action
-    -- targets the item instead: never cancel-then-use.
-    -- On the plain slot (overlay not yet re-synced) no
-    -- secure handler follows, so cancelling is safe as-is.
+    -- like leave a glowing cursor waiting for an item.
+    -- Neither half may run from this tainted code: while a
+    -- spell targets an item, UseContainerItem is protected
+    -- (completing the cast) and SpellStopTargeting always
+    -- is, so calling either here is the blocked-action
+    -- popup Alan hit in 1.5.13. Both go through the secure
+    -- overlay handler instead:
+    -- Left click: do nothing here (never PickupContainerItem,
+    -- which would lose the targeting); the secure handler's
+    -- preset target-bag1/target-slot1 attributes target the
+    -- pending spell at this exact slot, and only when
+    -- SpellCanTargetItem() -- a spell waiting for a unit or
+    -- ground target is left waiting, exactly like stock.
+    -- Right click: cancel like stock by pointing type2 (and
+    -- every modified type2, so a modified right click
+    -- cancels too) at the secure "stop" action for this one
+    -- click; ButtonPostClick restores them, so cancelling
+    -- never then uses/equips/sells the item.
+    -- Tradeoffs where no secure handler can run: on the
+    -- plain slot (overlay not yet re-synced after opening
+    -- or moving in combat) both clicks do nothing and the
+    -- targeting stays up (Esc cancels, like stock) instead
+    -- of a blocked popup; a right click in combat cannot
+    -- rewrite type2, so it keeps the preset secure action
+    -- (item use targets the spell at the item, a context
+    -- nil does nothing) rather than cancelling.
     if SpellIsTargeting and SpellIsTargeting() then
         if mouseButton == "RightButton" then
             local overlay = plain.secureOverlay
-            if self == overlay and InCombatLockdown() then
-                return
+            if self == overlay and overlay
+                and not InCombatLockdown() then
+                overlay.bfTargetingStop = true
+                overlay.bfAttrType2 = "stop"
+                overlay:SetAttribute("type2", "stop")
+                for _, prefix in ipairs({ "shift-",
+                    "ctrl-", "alt-", "alt-shift-",
+                    "ctrl-shift-", "alt-ctrl-",
+                    "alt-ctrl-shift-" }) do
+                    overlay:SetAttribute(
+                        prefix .. "type2", "stop")
+                end
             end
-            if self == overlay and overlay then
-                overlay.bfTargetingNoop = true
-                overlay.bfAttrType2 = ATTRIBUTE_NOOP or ""
-                overlay:SetAttribute("type2",
-                    overlay.bfAttrType2)
-            end
-            if SpellStopTargeting then
-                SpellStopTargeting()
-            end
-        elseif plain.bag and SpellCanTargetItem
-            and SpellCanTargetItem() then
-            UseContainerItem(plain.bag, plain.slot)
         end
         return
     end
@@ -1765,11 +1790,17 @@ local function ButtonPreClick(self, mouseButton)
         local overlay = plain.secureOverlay
         if overlay then
             if plain.bag and (overlay.bfAttrBag ~= plain.bag
-                    or overlay.bfAttrSlot ~= plain.slot) then
+                    or overlay.bfAttrSlot ~= plain.slot
+                    or not overlay.bfAttrTarget) then
                 overlay.bfAttrBag = plain.bag
                 overlay.bfAttrSlot = plain.slot
+                overlay.bfAttrTarget = true
                 overlay:SetAttribute("bag", plain.bag)
                 overlay:SetAttribute("slot", plain.slot)
+                overlay:SetAttribute("target-bag1",
+                    plain.bag)
+                overlay:SetAttribute("target-slot1",
+                    plain.slot)
             end
             local mode = RightClickType2()
             if overlay.bfAttrType2 ~= mode then
@@ -2025,20 +2056,34 @@ local function ButtonPreClick(self, mouseButton)
 end
 
 -- Runs after the secure click handler. Only job: undo the
--- one-click type2 neutralisation ButtonPreClick applied
--- when a right-click cancelled spell targeting, restoring
--- the mode the current context wants (the next right-click
--- PreClick sync would also heal it, but a stale noop must
--- not sit on the slot meanwhile).
+-- one-click type2="stop" ButtonPreClick applied when a
+-- right-click cancelled spell targeting, restoring the
+-- mode the current context wants and the modified-click
+-- noops (the next right-click PreClick sync would also
+-- heal type2, but a stale "stop" must not sit on the slot
+-- meanwhile, or the next right click would do nothing).
 local function ButtonPostClick(self, mouseButton)
     local plain = self.plainButton or self
     local overlay = plain.secureOverlay
-    if overlay and overlay.bfTargetingNoop then
-        overlay.bfTargetingNoop = nil
-        if not InCombatLockdown() then
+    if overlay and overlay.bfTargetingStop
+        and not InCombatLockdown() then
+        -- Combat starting between PreClick and PostClick
+        -- keeps the flag (and the "stop" attributes) until
+        -- a later click's PostClick can restore them; the
+        -- right-click PreClick sync heals type2 meanwhile.
+        overlay.bfTargetingStop = nil
+        do
             overlay.bfAttrType2 = RightClickType2()
             overlay:SetAttribute("type2",
                 overlay.bfAttrType2)
+            local noop = ATTRIBUTE_NOOP or ""
+            for _, prefix in ipairs({ "shift-",
+                "ctrl-", "alt-", "alt-shift-",
+                "ctrl-shift-", "alt-ctrl-",
+                "alt-ctrl-shift-" }) do
+                overlay:SetAttribute(
+                    prefix .. "type2", noop)
+            end
         end
     end
 end
