@@ -1,4 +1,4 @@
--- BagForever 1.5.16: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.18: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.16"
+local VERSION = "1.5.18"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -57,6 +57,10 @@ local buySlotButton
 local junkButton
 local sortButton
 local bankSortButton
+local configMenu
+-- Assigned with BagConfig below; HideWindow (above it)
+-- clears the blue selected-bag slot highlight on close.
+local ClearBagHighlight
 local sortState
 local sellQueue = {}
 local sellTimer = 0
@@ -1028,6 +1032,8 @@ local function HideWindow(window)
     end
     if window == frame then
         bagsOpen = false
+        if configMenu then configMenu:Hide() end
+        if ClearBagHighlight then ClearBagHighlight() end
         if searchBox then searchBox:ClearFocus() end
         local tooltipOwner = GameTooltip:GetOwner()
         if tooltipOwner and tooltipOwner.bfWindow == frame then
@@ -1292,6 +1298,188 @@ local function ItemCategory(quality, itemType, itemSubType, equipLoc, isQuest)
     return 5                                       -- miscellaneous
 end
 
+
+-- Bag organization settings, like the reference photo's
+-- Organization menu: each bag (backpack + bags 1-4) can be
+-- assigned categories, and can be ignored by cleanup (Sort)
+-- and/or by Sell junk. Saved per character, because bag
+-- layouts differ per character even though window position
+-- is account-wide. Assigning a category only steers the
+-- player-clicked Sort (matching items are placed in that
+-- bag first); nothing moves on loot or on its own.
+local BagConfig = {
+    selectedBag = 0,
+    -- Bag whose slots are lit blue, like the reference
+    -- photo: the bag selected in the Organization menu
+    -- while it is open, or the bag hovered on the bag
+    -- bar. nil = no slot highlighted.
+    highlightBag = nil,
+    bagRows = {},
+    checkRows = {},
+    categories = {
+    { key = "equipment", label = "Equipment" },
+    { key = "consumables", label = "Consumables" },
+    { key = "trade", label = "Trade Goods" },
+    { key = "junk", label = "Junk" },
+    { key = "quest", label = "Quest Items" },
+    { key = "reagents", label = "Reagents" },
+    },
+    ignoreOptions = {
+    { key = "ignoreCleanup", label = "Cleanup" },
+    { key = "ignoreSellJunk", label = "Sell Junk" },
+    },
+}
+
+-- Blue selected-slot highlight, like the reference
+-- photo: every slot of the selected/hovered bag gets a
+-- blue tint and a bright blue square border (empty
+-- slots too), the rest stay normal. Plain textures on
+-- the plain slot only -- no secure frame, no mouse, no
+-- protected call -- so it is safe in combat and never
+-- eats a click. Cached per button; only slots whose
+-- state flips are rewritten.
+function BagConfig.ApplySlotHighlight(button)
+    local selected = BagConfig.highlightBag ~= nil
+        and button.bag == BagConfig.highlightBag
+    if button.bfSelectedShown == selected then return end
+    button.bfSelectedShown = selected
+    if button.selectedTint then
+        if selected then button.selectedTint:Show()
+        else button.selectedTint:Hide() end
+    end
+    if button.selectedBorder then
+        if selected then button.selectedBorder:Show()
+        else button.selectedBorder:Hide() end
+    end
+end
+
+function BagConfig.RefreshSlotHighlights()
+    for _, button in ipairs(buttons) do
+        if button.bag then
+            BagConfig.ApplySlotHighlight(button)
+        end
+    end
+end
+
+function BagConfig.SetHighlightBag(bag)
+    if BagConfig.highlightBag == bag then return end
+    BagConfig.highlightBag = bag
+    BagConfig.RefreshSlotHighlights()
+end
+
+ClearBagHighlight = function()
+    BagConfig.SetHighlightBag(nil)
+end
+
+function BagConfig.FreeSlots(bag)
+    local total = GetContainerNumSlots(bag) or 0
+    local free = GetContainerNumFreeSlots(bag) or 0
+    return free, total
+end
+
+function BagConfig.TotalFreeSlots()
+    local free, total = 0, 0
+    for bag = 0, 4 do
+        local bagFree, bagTotal = BagConfig.FreeSlots(bag)
+        free = free + bagFree
+        total = total + bagTotal
+    end
+    return free, total
+end
+
+function BagConfig.GetSettings(bag, create)
+    if bag == nil or bag < 0 or bag > 4 then return nil end
+    local db = GetDB()
+    if not db.bagSettings then
+        if not create then return nil end
+        db.bagSettings = {}
+    end
+    local charKey = BankCacheKey()
+    local charSettings = db.bagSettings[charKey]
+    if not charSettings then
+        if not create then return nil end
+        charSettings = {}
+        db.bagSettings[charKey] = charSettings
+    end
+    local settings = charSettings[tostring(bag)]
+    if not settings and create then
+        settings = {}
+        charSettings[tostring(bag)] = settings
+    end
+    return settings
+end
+
+local function BagSetting(bag, key)
+    local settings = BagConfig.GetSettings(bag)
+    return settings and settings[key] or false
+end
+
+function BagConfig.SetSetting(bag, key, value)
+    local settings = BagConfig.GetSettings(bag, true)
+    if settings then
+        settings[key] = value and true or nil
+    end
+end
+
+-- Which assignable categories an item belongs to. Unlike
+-- ItemCategory (one bucket for ordering), an item can match
+-- several here (a quest consumable, a junk reagent), and
+-- reagents are split out of trade goods like the photo.
+function BagConfig.ItemCategories(quality, itemType,
+        itemSubType, equipLoc, isQuest)
+    local cats = {}
+    if quality == 0 then cats.junk = true end
+    if (equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG")
+        or EQUIPMENT_TYPES[itemType] then
+        cats.equipment = true
+    end
+    if CONSUMABLE_TYPES[itemType]
+        or itemSubType == "Food & Drink" or itemSubType == "Potion"
+        or itemSubType == "Elixir" or itemSubType == "Flask"
+        or itemSubType == "Bandage" then
+        cats.consumables = true
+    end
+    if itemSubType == "Reagent" or itemSubType == "Reagente"
+        or itemType == "Reagent" or itemType == "Reagente" then
+        cats.reagents = true
+    elseif TRADE_TYPES[itemType] then
+        cats.trade = true
+    end
+    if isQuest or QUEST_TYPES[itemType] then
+        cats.quest = true
+    end
+    return cats
+end
+
+local function ItemAssignedToBag(item, bag)
+    if not item or not item.assignCats then return false end
+    local settings = BagConfig.GetSettings(bag)
+    if not settings then return false end
+    for key in pairs(item.assignCats) do
+        if settings[key] then return true end
+    end
+    return false
+end
+
+local function BagHasAssignments(bag)
+    local settings = BagConfig.GetSettings(bag)
+    if not settings then return false end
+    for _, def in ipairs(BagConfig.categories) do
+        if settings[def.key] then return true end
+    end
+    return false
+end
+
+local function ItemAssignedAnywhere(item)
+    for bag = 0, 4 do
+        if not BagSetting(bag, "ignoreCleanup")
+            and ItemAssignedToBag(item, bag) then
+            return true
+        end
+    end
+    return false
+end
+
 -- GetItemInfo, cached by item id. Search, filters, hover
 -- cursor and compare used to call it (plus a fresh
 -- GetContainerItemLink and a name:lower()) for every
@@ -1543,6 +1731,7 @@ end
 local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     button.bag = bag
     button.slot = slot
+    BagConfig.ApplySlotHighlight(button)
     -- Secure right-click use lives on the UIParent overlay:
     -- type2/bag/slot attributes, except while a merchant/
     -- bank/mail/trade/auction/guild-bank context is open,
@@ -2273,6 +2462,27 @@ local function CreateSlotButton(parent, store, index)
     button.cooldown:SetAllPoints(button.icon)
     button.cooldown:Hide()
 
+    -- Selected-bag blue highlight (see
+    -- BagConfig.ApplySlotHighlight): tint above the icon
+    -- / empty-slot art, bright square border above that,
+    -- count and quest marker still on top. Hidden until
+    -- this slot's bag is selected/hovered.
+    button.selectedTint = button:CreateTexture(nil, "ARTWORK")
+    button.selectedTint:SetTexture(
+        "Interface\\Buttons\\WHITE8X8")
+    button.selectedTint:SetPoint("TOPLEFT", 2, -2)
+    button.selectedTint:SetPoint("BOTTOMRIGHT", -2, 2)
+    button.selectedTint:SetVertexColor(0.05, 0.35, 1, 0.35)
+    button.selectedTint:Hide()
+    button.selectedBorder = button:CreateTexture(nil, "OVERLAY")
+    button.selectedBorder:SetAllPoints(button)
+    button.selectedBorder:SetTexture(
+        "Interface\\Buttons\\ButtonHilight-Square")
+    button.selectedBorder:SetBlendMode("ADD")
+    button.selectedBorder:SetVertexColor(0.2, 0.65, 1)
+    button.selectedBorder:SetAlpha(0.95)
+    button.selectedBorder:Hide()
+
     button.count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
     button.count:SetPoint("BOTTOMRIGHT", -2, 2)
     button.count:SetJustifyH("RIGHT")
@@ -2860,7 +3070,10 @@ local function SellJunk()
     end
     wipe(sellQueue)
     for bag = 0, 4 do
-        local size = GetContainerNumSlots(bag) or 0
+        -- Organization menu: a bag ignored for Sell Junk
+        -- keeps its grey items.
+        local size = BagSetting(bag, "ignoreSellJunk") and 0
+            or GetContainerNumSlots(bag) or 0
         for slot = 1, size do
             local _, _, locked, _, _, _, link =
                 GetContainerItemInfo(bag, slot)
@@ -2912,6 +3125,8 @@ local function SortItemInfo(bag, slot)
         family = (GetItemFamily and GetItemFamily(link)) or 0,
         category = ItemCategory(quality, itemType, itemSubType,
             equipLoc, isQuest),
+        assignCats = BagConfig.ItemCategories(quality, itemType,
+            itemSubType, equipLoc, isQuest),
     }
 end
 
@@ -3084,7 +3299,13 @@ local function SortTick()
     for _, bag in ipairs(sortState.bagIds) do
         local _, bagType = GetContainerNumFreeSlots(bag)
         bagTypes[bag] = bagType or 0
-        local size = GetContainerNumSlots(bag) or 0
+        -- Organization menu: a bag ignored for Cleanup is
+        -- left completely alone by Sort -- its items do not
+        -- move and its slots are not destinations.
+        local ignored = sortState.kind == "bags"
+            and BagSetting(bag, "ignoreCleanup")
+        local size = ignored and 0
+            or GetContainerNumSlots(bag) or 0
         for slot = 1, size do
             local item = SortItemInfo(bag, slot)
             entries[#entries + 1] = {
@@ -3121,8 +3342,19 @@ local function SortTick()
                         if RepeatedMove(key) then
                             sortState.skipMerge[a.item.mergeKey] = true
                         else
-                            -- merge smaller stack into the larger one
-                            if a.item.count >= b.item.count then
+                            -- Merge into the bag this item is
+                            -- assigned to when only one side
+                            -- matches; otherwise merge the
+                            -- smaller stack into the larger one.
+                            local aAssigned = sortState.kind == "bags"
+                                and ItemAssignedToBag(a.item, a.bag)
+                            local bAssigned = sortState.kind == "bags"
+                                and ItemAssignedToBag(b.item, b.bag)
+                            if aAssigned and not bAssigned then
+                                SortMove(b, a)
+                            elseif bAssigned and not aAssigned then
+                                SortMove(a, b)
+                            elseif a.item.count >= b.item.count then
                                 SortMove(b, a)
                             else
                                 SortMove(a, b)
@@ -3143,7 +3375,11 @@ local function SortTick()
         sortState.phase = "sort"
     end
 
-    -- phase 2: order items, empty slots at the end
+    -- phase 2: order items, empty slots at the end. With
+    -- Organization assignments, each bag first receives the
+    -- categories assigned to it and unassigned bags receive
+    -- the rest; overflow then fills whatever slots remain,
+    -- so an assigned bag that fills up never strands items.
     local items = {}
     for _, entry in ipairs(entries) do
         if entry.item then
@@ -3152,22 +3388,60 @@ local function SortTick()
     end
     table.sort(items, SortLess)
 
+    local desired = {}
+    local placed = {}
+    local function PlacePass(overflow)
+        for i, entry in ipairs(entries) do
+            if not desired[i] then
+                for _, item in ipairs(items) do
+                    if not placed[item]
+                        and BagAccepts(bagTypes[entry.bag], item) then
+                        local take
+                        if overflow then
+                            take = true
+                        elseif BagHasAssignments(entry.bag) then
+                            take = ItemAssignedToBag(item, entry.bag)
+                        else
+                            take = not ItemAssignedAnywhere(item)
+                        end
+                        if take then
+                            desired[i] = item
+                            placed[item] = true
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if sortState.kind == "bags" then
+        PlacePass(false)
+    end
+    PlacePass(true)
+
     local sorted = true
     local lockedWait = false
-    for i = 1, #items do
+    for i = 1, #entries do
         local entry = entries[i]
-        if not SameSortKey(entry.item, items[i]) then
+        local want = desired[i]
+        if want and not SameSortKey(entry.item, want) then
             sorted = false
             if entry.locked then
                 lockedWait = true
             else
-                for j = i + 1, #entries do
+                -- The wanted item may sit in a slot that is
+                -- meant to stay empty (assigned bag with room
+                -- to spare) before this one, so search every
+                -- slot that is not already correct.
+                for j = 1, #entries do
                     local other = entries[j]
-                    if other.item
-                        and SameSortKey(other.item, items[i])
+                    if j ~= i and other.item
+                        and not SameSortKey(other.item, desired[j])
+                        and SameSortKey(other.item, want)
                         and BagAccepts(bagTypes[entry.bag], other.item)
                         and (not entry.item
-                            or BagAccepts(bagTypes[other.bag], entry.item)) then
+                            or BagAccepts(bagTypes[other.bag],
+                                entry.item)) then
                         if other.locked then
                             lockedWait = true
                         else
@@ -3189,6 +3463,11 @@ local function SortTick()
                     end
                 end
             end
+        elseif not want and entry.item then
+            -- A slot meant to stay empty still holds an item
+            -- that a later slot wants; that slot's swap above
+            -- moves it. Only report unsorted here.
+            sorted = false
         end
     end
 
@@ -3233,6 +3512,7 @@ local function SellTick()
     local _, quality, _, _, _, sellPrice =
         GetCachedItemInfo(link)
     if quality == 0 and not locked
+        and not BagSetting(entry.bag, "ignoreSellJunk")
         and sellPrice and sellPrice > 0 then
         UseContainerItem(entry.bag, entry.slot)
     end
@@ -3796,14 +4076,40 @@ local function ApplyWindowSkin(window)
     window:SetBackdropBorderColor(0.48, 0.38, 0.19, 1)
 end
 
-local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon)
+local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onIconClick)
     -- Circular icon, top-left, like the Forever "Mochila"
     -- header, inside the minimap tracking ring. Bags uses
     -- the game's own backpack icon (cropped to hide the
     -- square icon border); Bank keeps the transparent gold
     -- FontAwesome university glyph, which needs no crop.
-    local iconFrame = CreateFrame("Frame", nil, window)
-    iconFrame:EnableMouse(false)
+    local iconFrame = CreateFrame(onIconClick and "Button" or "Frame",
+        nil, window)
+    iconFrame:EnableMouse(onIconClick and true or false)
+    if onIconClick then
+        -- Above the MEDIUM drag handle (level 70) so the
+        -- backpack icon itself takes the click, like the
+        -- reference photo's bag-settings tooltip.
+        iconFrame:SetFrameStrata("MEDIUM")
+        iconFrame:SetFrameLevel(71)
+        RegisterMouseControl(window, iconFrame)
+        iconFrame:SetScript("OnClick", function()
+            if WindowIsOpen(window) then onIconClick() end
+        end)
+        iconFrame:SetScript("OnEnter", function(self)
+            if not WindowIsOpen(window) then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Bags (B)")
+            local free, total = BagConfig.TotalFreeSlots()
+            GameTooltip:AddLine(free .. "/" .. total
+                .. " free slots", 1, 1, 1)
+            GameTooltip:AddLine(
+                "<Click to view Bag Settings>", 0, 1, 0)
+            GameTooltip:Show()
+        end)
+        iconFrame:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
+    end
     iconFrame:SetWidth(34)
     iconFrame:SetHeight(34)
     iconFrame:SetPoint("TOPLEFT", 6, -51)
@@ -3863,6 +4169,225 @@ local function CreateCloseButton(window, onClick)
     return close
 end
 
+
+-- Organization menu, like the reference photo: a left panel
+-- listing Backpack / Bag 1-4 and a right panel with
+-- "Assign to bag:" category checkboxes and "Ignore this
+-- bag:" Cleanup / Sell Junk checkboxes for the selected
+-- bag. Plain frames only (no secure actions), parented to
+-- the Bags window so it fades/hides with it, but in the
+-- MEDIUM strata so it draws and clicks above the secure
+-- slot overlays (BACKGROUND) it covers. Every row is a
+-- registered mouse control, so a closed alpha-0 window
+-- still eats no clicks. Hovering a bag row selects it,
+-- like the photo's submenu.
+function BagConfig.RefreshMenu()
+    if not configMenu then return end
+    if configMenu:IsShown() then
+        BagConfig.SetHighlightBag(BagConfig.selectedBag)
+    end
+    for bag = 0, 4 do
+        local row = BagConfig.bagRows[bag]
+        if row then
+            local selected = bag == BagConfig.selectedBag
+            row:SetBackdropColor(selected and 0.45 or 0.02,
+                selected and 0.36 or 0.03,
+                selected and 0.08 or 0.08, 0.95)
+            local equipped = bag == 0
+                or (GetContainerNumSlots(bag) or 0) > 0
+            row.label:SetTextColor(equipped and 1 or 0.45,
+                equipped and 1 or 0.45, equipped and 1 or 0.45)
+            if row.freeText then
+                if equipped then
+                    local free, total = BagConfig.FreeSlots(bag)
+                    row.freeText:SetText(free .. "/" .. total)
+                else
+                    row.freeText:SetText("-")
+                end
+            end
+        end
+    end
+    for _, row in ipairs(BagConfig.checkRows) do
+        if BagSetting(BagConfig.selectedBag, row.settingKey) then
+            row.check:Show()
+        else
+            row.check:Hide()
+        end
+    end
+end
+
+function BagConfig.ToggleMenu()
+    if not frame or not configMenu then return end
+    if GetDB().useDefault then
+        Print("Default game bags are enabled. "
+            .. "/bagforever default to switch back.")
+        return
+    end
+    if not bagsOpen then
+        ShowWindow(frame)
+        Refresh()
+        configMenu:Show()
+    elseif configMenu:IsShown() then
+        configMenu:Hide()
+        BagConfig.SetHighlightBag(nil)
+        return
+    else
+        configMenu:Show()
+    end
+    BagConfig.RefreshMenu()
+end
+
+function BagConfig.CreateMenu(window)
+    local function Panel(width, height)
+        local panel = CreateFrame("Frame", nil, window)
+        panel:SetWidth(width)
+        panel:SetHeight(height)
+        panel:SetFrameStrata("MEDIUM")
+        panel:SetFrameLevel(80)
+        panel:SetBackdrop({
+            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = true, tileSize = 16, edgeSize = 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        panel:SetBackdropColor(0.02, 0.03, 0.08, 0.97)
+        panel:SetBackdropBorderColor(0.48, 0.38, 0.19, 1)
+        panel:EnableMouse(true)
+        RegisterMouseControl(window, panel)
+        return panel
+    end
+    local function Heading(parent, text, y)
+        local label = parent:CreateFontString(nil, "OVERLAY",
+            "GameFontNormal")
+        label:SetPoint("TOPLEFT", 10, y)
+        label:SetTextColor(1, 0.82, 0)
+        label:SetText(text)
+        return label
+    end
+
+    configMenu = CreateFrame("Frame", nil, window)
+    configMenu:SetWidth(342)
+    configMenu:SetHeight(232)
+    configMenu:SetPoint("TOPLEFT", window, "TOPLEFT", 8, -112)
+    configMenu:EnableMouse(false)
+    configMenu:Hide()
+
+    local left = Panel(150, 232)
+    left:SetPoint("TOPLEFT", configMenu, "TOPLEFT", 0, 0)
+    Heading(left, "Organization", -10)
+    local bagNames = { [0] = "Backpack", "Bag 1", "Bag 2",
+        "Bag 3", "Bag 4" }
+    for bag = 0, 4 do
+        local row = CreateFrame("Button", nil, left)
+        row:SetWidth(138)
+        row:SetHeight(24)
+        row:SetPoint("TOPLEFT", 6, -34 - bag * 26)
+        row:SetBackdrop({
+            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+            tile = true, tileSize = 16,
+        })
+        row:SetBackdropColor(0.02, 0.03, 0.08, 0.95)
+        RegisterMouseControl(window, row)
+        local label = row:CreateFontString(nil, "OVERLAY",
+            "GameFontNormal")
+        label:SetPoint("LEFT", 6, 0)
+        label:SetText(bagNames[bag])
+        row.label = label
+        local freeText = row:CreateFontString(nil, "OVERLAY",
+            "GameFontNormalSmall")
+        freeText:SetPoint("RIGHT", -20, 0)
+        freeText:SetTextColor(0.75, 0.75, 0.75)
+        row.freeText = freeText
+        local arrow = row:CreateFontString(nil, "OVERLAY",
+            "GameFontNormal")
+        arrow:SetPoint("RIGHT", -6, 0)
+        arrow:SetTextColor(1, 0.82, 0)
+        arrow:SetText(">")
+        local thisBag = bag
+        local function Select()
+            if not WindowIsOpen(window) then return end
+            if BagConfig.selectedBag ~= thisBag then
+                BagConfig.selectedBag = thisBag
+                BagConfig.RefreshMenu()
+            end
+            BagConfig.SetHighlightBag(thisBag)
+        end
+        row:SetScript("OnEnter", function(self)
+            Select()
+            if not WindowIsOpen(window) then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 196, 0)
+            GameTooltip:SetText(bagNames[thisBag])
+            local free, total = BagConfig.FreeSlots(thisBag)
+            if total > 0 then
+                GameTooltip:AddLine(free .. "/" .. total
+                    .. " free slots", 1, 1, 1)
+            else
+                GameTooltip:AddLine("No bag equipped",
+                    0.7, 0.7, 0.7)
+            end
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
+        row:SetScript("OnClick", Select)
+        BagConfig.bagRows[bag] = row
+    end
+    local hint = left:CreateFontString(nil, "OVERLAY",
+        "GameFontNormalSmall")
+    hint:SetPoint("BOTTOMLEFT", 10, 10)
+    hint:SetWidth(130)
+    hint:SetJustifyH("LEFT")
+    hint:SetTextColor(0.7, 0.7, 0.7)
+    hint:SetText("Assignments apply when you click Sort.")
+
+    local right = Panel(188, 232)
+    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, 0)
+    Heading(right, "Assign to bag:", -10)
+    local y = -32
+    local function CheckRow(def)
+        local row = CreateFrame("Button", nil, right)
+        row:SetWidth(176)
+        row:SetHeight(20)
+        row:SetPoint("TOPLEFT", 6, y)
+        y = y - 21
+        RegisterMouseControl(window, row)
+        local box = row:CreateTexture(nil, "ARTWORK")
+        box:SetWidth(20)
+        box:SetHeight(20)
+        box:SetPoint("LEFT", 0, 0)
+        box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
+        local check = row:CreateTexture(nil, "OVERLAY")
+        check:SetWidth(20)
+        check:SetHeight(20)
+        check:SetPoint("LEFT", 0, 0)
+        check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+        check:Hide()
+        row.check = check
+        row.settingKey = def.key
+        local label = row:CreateFontString(nil, "OVERLAY",
+            "GameFontNormal")
+        label:SetPoint("LEFT", 24, 0)
+        label:SetText(def.label)
+        row:SetScript("OnClick", function()
+            if not WindowIsOpen(window) then return end
+            BagConfig.SetSetting(BagConfig.selectedBag, def.key,
+                not BagSetting(BagConfig.selectedBag, def.key))
+            BagConfig.RefreshMenu()
+        end)
+        BagConfig.checkRows[#BagConfig.checkRows + 1] = row
+    end
+    for _, def in ipairs(BagConfig.categories) do
+        CheckRow(def)
+    end
+    Heading(right, "Ignore this bag:", y - 4)
+    y = y - 26
+    for _, def in ipairs(BagConfig.ignoreOptions) do
+        CheckRow(def)
+    end
+    BagConfig.RefreshMenu()
+end
+
 local function CreateMainFrame()
     combatOpenEffective = GetDB().combatOpen and true or false
     frame = CreateFrame("Frame", "BagForeverFrame", UIParent)
@@ -3884,6 +4409,8 @@ local function CreateMainFrame()
         SyncSecureOverlays(frame)
     end)
     frame:SetScript("OnHide", function()
+        if configMenu then configMenu:Hide() end
+        BagConfig.SetHighlightBag(nil)
         if sortState and sortState.kind == "bags" then
             StopSort("Sort stopped.")
         end
@@ -3916,7 +4443,8 @@ local function CreateMainFrame()
     -- UISpecialFrames entry from here on.
 
     CreateTitleBar(frame, "Bags",
-        "Interface\\Icons\\INV_Misc_Bag_08", true, true)
+        "Interface\\Icons\\INV_Misc_Bag_08", true, true,
+        BagConfig.ToggleMenu)
     CreateDragHandle(frame, SavePosition)
     CreateCloseButton(frame, function() HideWindow(frame) end)
 
@@ -3931,6 +4459,7 @@ local function CreateMainFrame()
     CreateFilterButtons(frame, bagsFilter, function()
         RefreshDimming(frame, buttons, searchText, bagsFilter)
     end)
+    BagConfig.CreateMenu(frame)
 
     footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     footerText:SetPoint("BOTTOMLEFT", PADDING + 4, 14)
@@ -4398,6 +4927,43 @@ local function InstallHooks()
         end)
     end
 
+    -- Hovering a bag on the bag bar shows that bag's free
+    -- slots under the stock tooltip.
+    local bagBarButtons = {
+        { frame = MainMenuBarBackpackButton, bag = 0 },
+        { frame = CharacterBag0Slot, bag = 1 },
+        { frame = CharacterBag1Slot, bag = 2 },
+        { frame = CharacterBag2Slot, bag = 3 },
+        { frame = CharacterBag3Slot, bag = 4 },
+    }
+    for _, entry in ipairs(bagBarButtons) do
+        local button, bag = entry.frame, entry.bag
+        if button and button.HookScript then
+            button:HookScript("OnEnter", function(self)
+                if not UseDefault() then
+                    BagConfig.SetHighlightBag(bag)
+                end
+                if GameTooltip:GetOwner() ~= self then return end
+                local free, total = BagConfig.FreeSlots(bag)
+                if total > 0 then
+                    GameTooltip:AddLine(free .. "/" .. total
+                        .. " free slots", 1, 1, 1)
+                    GameTooltip:Show()
+                end
+            end)
+            button:HookScript("OnLeave", function()
+                -- Back to the Organization selection while
+                -- that menu is open, else no highlight.
+                if configMenu and configMenu:IsShown() then
+                    BagConfig.SetHighlightBag(
+                        BagConfig.selectedBag)
+                else
+                    BagConfig.SetHighlightBag(nil)
+                end
+            end)
+        end
+    end
+
     ToggleBackpack = function()
         if UseDefault() then
             origToggleBackpack()
@@ -4849,6 +5415,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             Print("Applies when combat ends.")
         end
         DeferOrRun(ApplyCombatOpenMode, "combatOpenMode")
+    elseif msg == "config" or msg == "settings" then
+        BagConfig.ToggleMenu()
     elseif msg == "sort" then
         StartSort("bags")
     elseif msg == "sortbank" then
@@ -4856,7 +5424,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
     elseif msg == "version" then
         Print("version " .. VERSION .. " - " .. REPO_URL)
     elseif msg == "help" then
-        Print("/bagforever - toggle | sort - sort bags | "
+        Print("/bagforever - toggle | config - bag settings | "
+            .. "sort - sort bags | "
             .. "sortbank - sort bank | reset - position | "
             .. "default - default bags | combatopen - open in "
             .. "combat toggle | scale 1.2 - size | "

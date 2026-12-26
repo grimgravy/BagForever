@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.16
+Version: 1.5.18
 
 ## Install
 
@@ -94,6 +94,30 @@ Version: 1.5.16
   and centered gold title (gold FontAwesome university icon
   on the Bank window), and a gold FontAwesome x close button on
   dark red.
+- **Bag Settings (Organization) menu**: click the circular
+  backpack icon at the top-left of the Bags title (or
+  `/bagforever config`). The left panel lists Backpack and
+  Bag 1-4; hovering/clicking one selects it, and the right
+  panel shows **Assign to bag:** checkboxes (Equipment,
+  Consumables, Trade Goods, Junk, Quest Items, Reagents)
+  and **Ignore this bag:** checkboxes (Cleanup, Sell Junk),
+  like the reference photo. Settings are saved per
+  character. Assignments steer the player-clicked **Sort**:
+  matching items are placed in the assigned bag first
+  (overflow fills the remaining slots), unassigned bags take
+  the rest, a bag ignored for Cleanup is left completely
+  alone by Sort, and a bag ignored for Sell Junk keeps its
+  grey items when you click Sell junk. Nothing moves on
+  loot or on its own. Hovering the backpack icon shows
+  total free slots, each Organization row shows that bag's
+  free/total slots (with a hover tooltip), and hovering a
+  bag on the bag bar appends its free slots to the stock
+  tooltip. The selected bag's slots are highlighted blue
+  (tint plus bright blue border, empty slots included),
+  like the reference photo: the bag selected in the
+  Organization menu while it is open, or the bag hovered
+  on the bag bar. Closing the menu/bags or leaving the
+  bag-bar bag clears the highlight.
 - Footer shows your gold and free/total slots, marked with a
   gold FontAwesome grid icon, plus **Sort** (merge stacks,
   then order by category, quality and name, empty slots
@@ -167,6 +191,7 @@ Version: 1.5.16
 ## Slash commands
 
 - `/bagforever` or `/bforever` — open/close the bags window
+- `/bagforever config` — open/close the Bag Settings (Organization) menu
 - `/bagforever sort` — sort bags
 - `/bagforever sortbank` — sort bank
 - `/bagforever reset` — reset window positions and scale
@@ -467,5 +492,31 @@ single item; Ctrl+left-click dresses up.
   title and search box, like the reference photo. The
   window height, grid, Sort, Sell junk, stock shortcuts
   and secure Feed Pet targeting are unchanged. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.
+
+- 1.5.17: Bag Settings (Organization) menu, like the
+  reference photo. Click the backpack icon in the Bags
+  title (or `/bagforever config`): Backpack / Bag 1-4 on
+  the left, "Assign to bag:" (Equipment, Consumables,
+  Trade Goods, Junk, Quest Items, Reagents) and "Ignore
+  this bag:" (Cleanup, Sell Junk) checkboxes on the right,
+  saved per character. Sort places assigned categories in
+  their bag first (overflow fills the rest), Cleanup-ignored
+  bags are untouched by Sort, and Sell Junk-ignored bags
+  keep their grey items. Hovering the backpack icon or a
+  bag-bar bag shows free slots. Category filter rows on top,
+  Sort/Sell junk buttons, stock shortcuts and secure Feed
+  Pet targeting are unchanged. Replace BagForever.lua AND
+  BagForever.toc (keep the media folder) and /reload.
+- 1.5.18: selected slots highlighted blue, like the
+  reference photo. Every slot of the bag selected in the
+  Organization menu (while it is open) or hovered on the
+  bag bar gets a blue tint and a bright blue border,
+  empty slots included; other bags stay normal. Closing
+  the menu or the bags, or leaving the bag-bar bag,
+  clears it. Organization assignments, category filter
+  rows on top, Sort/Sell junk, stock shortcuts and secure
+  Feed Pet targeting are unchanged. Replace
   BagForever.lua AND BagForever.toc (keep the media
   folder) and /reload.
