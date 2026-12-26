@@ -1,4 +1,4 @@
--- BagForever 1.5.24: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.25: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.24"
+local VERSION = "1.5.25"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -949,7 +949,7 @@ local function ShowWindow(window)
         if not bagsOpen and configMenu then
             -- Opening the bags (B key, bag bar, merchant,
             -- bank) never opens the Bag Settings menu:
-            -- only clicking the title backpack icon (or
+            -- only clicking the title Settings button (or
             -- /bagforever config, which shows the menu
             -- after this returns) does.
             configMenu:Hide()
@@ -1327,7 +1327,7 @@ end
 
 -- Bag Settings state: the blue selected-bag slot
 -- highlight (the bag hovered on the bag bar), free-slot
--- counts for the backpack-icon / bag-bar tooltips, and
+-- counts for the Settings-button / bag-bar tooltips, and
 -- the separate/combined display mode saved per character.
 -- The old Organization bag list and Assign to bag /
 -- Ignore this bag checkboxes were removed in 1.5.24 at
@@ -4154,7 +4154,7 @@ end
 
 -- WoW Forever style skin: near-black brown window with a thin
 -- dark-gold edge instead of the classic stone dialog art,
--- a circular icon at the top-left and a centered gold title.
+-- with a centered gold title.
 local function ApplyWindowSkin(window)
     window:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
@@ -4167,25 +4167,28 @@ local function ApplyWindowSkin(window)
 end
 
 local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onIconClick, topOffset)
-    -- Circular icon, top-left, like the Forever "Mochila"
-    -- header, inside the minimap tracking ring. Bags uses
-    -- the game's own backpack icon (cropped to hide the
-    -- square icon border); Bank keeps the transparent gold
-    -- FontAwesome university glyph, which needs no crop.
-    local iconFrame = CreateFrame(onIconClick and "Button" or "Frame",
-        nil, window)
-    iconFrame:EnableMouse(onIconClick and true or false)
     if onIconClick then
+        -- Bags: a plain rectangular Settings button at the
+        -- top-left opens Bag Settings. The circular
+        -- backpack icon that used to sit here was removed
+        -- in 1.5.25 at the player's request; this button
+        -- (and /bagforever config) keeps the menu
+        -- reachable, with the same free-slots tooltip.
+        local settings = CreateFrame("Button", nil, window,
+            "UIPanelButtonTemplate")
+        settings:SetWidth(68)
+        settings:SetHeight(20)
+        settings:SetPoint("TOPLEFT", 8, -7 + ((topOffset or 0) - 45))
+        settings:SetText("Settings")
         -- Above the MEDIUM drag handle (level 70) so the
-        -- backpack icon itself takes the click, like the
-        -- reference photo's bag-settings tooltip.
-        iconFrame:SetFrameStrata("MEDIUM")
-        iconFrame:SetFrameLevel(71)
-        RegisterMouseControl(window, iconFrame)
-        iconFrame:SetScript("OnClick", function()
+        -- button itself takes the click.
+        settings:SetFrameStrata("MEDIUM")
+        settings:SetFrameLevel(71)
+        RegisterMouseControl(window, settings)
+        settings:SetScript("OnClick", function()
             if WindowIsOpen(window) then onIconClick() end
         end)
-        iconFrame:SetScript("OnEnter", function(self)
+        settings:SetScript("OnEnter", function(self)
             if not WindowIsOpen(window) then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Bags (B)")
@@ -4203,25 +4206,30 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onI
                 "<Click to view Bag Settings>", 0, 1, 0)
             GameTooltip:Show()
         end)
-        iconFrame:SetScript("OnLeave", function()
+        settings:SetScript("OnLeave", function()
             GameTooltip:Hide()
         end)
+    else
+        -- Bank: circular gold FontAwesome university glyph
+        -- inside the minimap tracking ring, like the
+        -- Forever header. Display only, no click.
+        local iconFrame = CreateFrame("Frame", nil, window)
+        iconFrame:EnableMouse(false)
+        iconFrame:SetWidth(34)
+        iconFrame:SetHeight(34)
+        iconFrame:SetPoint("TOPLEFT", 6, -51 + (topOffset or 0))
+        local icon = iconFrame:CreateTexture(nil, "ARTWORK")
+        icon:SetPoint("TOPLEFT", 8, -8)
+        icon:SetPoint("BOTTOMRIGHT", -8, 8)
+        icon:SetTexture(iconPath)
+        if cropIcon then
+            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        end
+        local ring = iconFrame:CreateTexture(nil, "OVERLAY")
+        ring:SetAllPoints(iconFrame)
+        ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+        ring:SetVertexColor(0.85, 0.70, 0.35)
     end
-    iconFrame:SetWidth(34)
-    iconFrame:SetHeight(34)
-    iconFrame:SetPoint("TOPLEFT", 6, -51 + (topOffset or 0))
-    local icon = iconFrame:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("TOPLEFT", 8, -8)
-    icon:SetPoint("BOTTOMRIGHT", -8, 8)
-    icon:SetTexture(iconPath)
-    if cropIcon then
-        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    end
-    local ring = iconFrame:CreateTexture(nil, "OVERLAY")
-    ring:SetAllPoints(iconFrame)
-    ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-    ring:SetVertexColor(0.85, 0.70, 0.35)
-
     local title = window:CreateFontString(nil, "OVERLAY",
         "GameFontNormalLarge")
     title:SetPoint("TOP", window, "TOP", 0, -56 + (topOffset or 0))
@@ -4374,7 +4382,7 @@ function BagConfig.CreateMenu(window)
     -- every bag open (B key) even while configMenu was
     -- hidden, because hiding an empty parent frame hid
     -- nothing. As configMenu children they only appear
-    -- when the title backpack icon (or /bagforever
+    -- when the title Settings button (or /bagforever
     -- config) shows the menu.
     local function Panel(width, height)
         local panel = CreateFrame("Frame", nil, configMenu)
@@ -4568,8 +4576,7 @@ local function CreateMainFrame()
     -- Bag Settings menu (BagConfig.CreateMenu), not on
     -- top of the window. The Bank header below keeps its
     -- filter rows on top, unchanged.
-    CreateTitleBar(frame, "Bags",
-        "Interface\\Icons\\INV_Misc_Bag_08", true, true,
+    CreateTitleBar(frame, "Bags", nil, true, false,
         BagConfig.ToggleMenu, 45)
     CreateDragHandle(frame, SavePosition, -2)
     CreateCloseButton(frame, function() HideWindow(frame) end, -5)

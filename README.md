@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.24
+Version: 1.5.25
 
 ## Install
 
@@ -95,16 +95,17 @@ Version: 1.5.24
   appear after the first bank visit with this version (and
   can be stale if the bank changed since).
 - Dark modern frame like the WoW Forever bag: near-black brown
-  window, thin dark-gold edge, circular game backpack icon
-  and centered gold title (gold FontAwesome university icon
-  on the Bank window), and a gold FontAwesome x close button on
+  window, thin dark-gold edge and centered gold title
+  (circular gold FontAwesome university icon on the Bank
+  window), a plain **Settings** button at the top-left of
+  the Bags title, and a gold FontAwesome x close button on
   dark red.
-- **Bag Settings menu**: click the circular backpack
-  icon at the top-left of the Bags title (or
+- **Bag Settings menu**: click the **Settings** button
+  at the top-left of the Bags title (or
   `/bagforever config`). Opening the bags with **B** or
-  the bag bar never opens this menu; only that icon
+  the bag bar never opens this menu; only that button
   click (or the slash command) does, and clicking the
-  icon again closes it. The menu is one compact panel
+  button again closes it. The menu is one compact panel
   with the **Categories** quality/type filter rows and
   the **Convert to separate bags** row, which switches
   the Bags window from one combined grid to one titled
@@ -114,7 +115,7 @@ Version: 1.5.24
   switch back. The separate/combined choice is saved
   per character, and search, filters, Sort and Sell
   junk keep working across every bag in both modes.
-  Hovering the backpack icon shows total free slots,
+  Hovering the Settings button shows total free slots,
   and hovering a bag on the bag bar appends its free
   slots to the stock tooltip and highlights that bag's
   slots blue (tint plus bright blue border, empty
@@ -621,3 +622,13 @@ single item; Ctrl+left-click dresses up.
   shortcuts and secure Feed Pet targeting are
   unchanged. Replace BagForever.lua AND BagForever.toc
   (keep the media folder) and /reload.
+- 1.5.25: the circular backpack icon at the top-left of
+  the Bags title is removed at the player's request. A
+  plain rectangular **Settings** button sits there
+  instead and opens/closes the same Bag Settings menu
+  (Categories + Convert to separate/combined bags), with
+  the same free-slots / category-filter tooltip;
+  `/bagforever config` still works too. The Bank
+  window's circular icon is unchanged. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.
