@@ -1,4 +1,4 @@
--- BagForever 1.5.11: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.12: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,14 +36,14 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.11"
+local VERSION = "1.5.12"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
 local SLOT_GAP = 4
 local PADDING = 12
 local HEADER_HEIGHT = 108  -- title + search box + filter rows
-local FOOTER_HEIGHT = 30   -- gold / free slots
+local FOOTER_HEIGHT = 30   -- gold / free slots / junk button
 
 local frame
 local searchBox
@@ -54,6 +54,12 @@ local bankFrame
 local bankSearchBox
 local bankFooterText
 local buySlotButton
+local junkButton
+local sortButton
+local bankSortButton
+local sortState
+local sellQueue = {}
+local sellTimer = 0
 local bankButtons = {}
 local bankBagButtons = {}
 local bankSearchText = ""
@@ -117,9 +123,9 @@ local pendingBankRefresh = false
 -- closed window is not redrawn at all (the dirty flag
 -- makes the next open redraw), and cooldown / lock /
 -- money / search / filter changes take light paths that
--- touch only what changed. The scheduled work is display
--- only -- it never picks up, uses, sells or moves an
--- item, exactly like every other refresh here.
+-- touch only what changed. Scheduled refresh work only
+-- redraws; the restored Sort / Sell junk actions run
+-- through the same loader, enabled only while active.
 local bagsDirty = true
 local bankDirty = true
 local scheduledRefresh = false
@@ -129,8 +135,9 @@ local scheduledCooldowns = false
 local scheduledMoney = false
 local scheduledLockDim = false
 -- Assigned with the loader at the bottom; enables its
--- OnUpdate only while a drag, a reshow or scheduled
--- display work is actually pending, instead of running
+-- OnUpdate only while a drag, a reshow, scheduled
+-- display work, a sort or a sell queue is pending,
+-- instead of running
 -- a script every frame for the whole session.
 local UpdateLoaderWatch
 local function ScheduleDisplayWork()
@@ -1282,7 +1289,8 @@ end
 -- remembered as unknown. Returns, in order: name,
 -- quality, itemType, itemSubType, equipLoc, sellPrice,
 -- nameLower, baseCategory (category without the quest
--- flag, which is per-slot; see MatchesSearchAndFilters).
+-- flag, which is per-slot; see MatchesSearchAndFilters),
+-- stackCount (used by Sort).
 local itemInfoCache = {}
 local itemInfoCacheCount = 0
 GetCachedItemInfo = function(link)
@@ -1292,10 +1300,11 @@ GetCachedItemInfo = function(link)
     if cached then
         return cached.name, cached.quality, cached.itemType,
             cached.itemSubType, cached.equipLoc,
-            cached.sellPrice, cached.nameLower, cached.category
+            cached.sellPrice, cached.nameLower, cached.category,
+            cached.stackCount
     end
     local name, _, quality, _, _, itemType, itemSubType,
-        _, equipLoc, _, sellPrice = GetItemInfo(link)
+        stackCount, equipLoc, _, sellPrice = GetItemInfo(link)
     if not name then return nil end
     cached = {
         name = name,
@@ -1307,6 +1316,7 @@ GetCachedItemInfo = function(link)
         nameLower = name:lower(),
         category = ItemCategory(quality or 1, itemType,
             itemSubType, equipLoc, false),
+        stackCount = stackCount or 1,
     }
     if itemID then
         if itemInfoCacheCount >= 3000 then
@@ -1318,7 +1328,8 @@ GetCachedItemInfo = function(link)
     end
     return cached.name, cached.quality, cached.itemType,
         cached.itemSubType, cached.equipLoc,
-        cached.sellPrice, cached.nameLower, cached.category
+        cached.sellPrice, cached.nameLower, cached.category,
+        cached.stackCount
 end
 
 -- Search text AND quality/type filters, in one pass over
@@ -2335,6 +2346,10 @@ local function UpdateBagsFooter()
         frame.bfFooterText = text
         footerText:SetText(text)
     end
+    if junkButton then
+        if sortState then junkButton:Disable()
+        else junkButton:Enable() end
+    end
 end
 
 local function Refresh()
@@ -2545,6 +2560,24 @@ local function UpdateBankBagButtons()
             buySlotButton:Show()
         end
     end
+    if bankSortButton then
+        local anchor = full and "full" or "buy"
+        if bankSortButton.bfAnchor ~= anchor then
+            bankSortButton.bfAnchor = anchor
+            bankSortButton:ClearAllPoints()
+            if full then
+                bankSortButton:SetPoint("BOTTOMRIGHT", -PADDING, 10)
+            else
+                bankSortButton:SetPoint("RIGHT", buySlotButton,
+                    "LEFT", -4, 0)
+            end
+        end
+    end
+    if sortState and sortState.kind == "bank" then
+        buySlotButton:Disable()
+    else
+        buySlotButton:Enable()
+    end
 end
 
 local function RefreshBank()
@@ -2630,6 +2663,364 @@ local function RefreshBank()
     end
 end
 
+-- Sell grey (poor quality) items, one at a time, while at a merchant.
+local function SellJunk()
+    if InCombatLockdown() then
+        Print("Cannot sell junk in combat.")
+        return
+    end
+    if not (MerchantFrame and MerchantFrame:IsShown()) then
+        Print("Open a merchant to sell junk.")
+        return
+    end
+    wipe(sellQueue)
+    for bag = 0, 4 do
+        local size = GetContainerNumSlots(bag) or 0
+        for slot = 1, size do
+            local _, _, locked, _, _, _, link =
+                GetContainerItemInfo(bag, slot)
+            local _, quality, _, _, _, sellPrice =
+                GetCachedItemInfo(link)
+            -- Grey but unsellable (no vendor price, e.g. a
+            -- grey quest item) would only draw a merchant
+            -- error per item; skip it.
+            if quality == 0 and not locked
+                and sellPrice and sellPrice > 0 then
+                sellQueue[#sellQueue + 1] = { bag = bag, slot = slot }
+            end
+        end
+    end
+    if #sellQueue == 0 then
+        Print("No grey items to sell.")
+    else
+        Print("Selling " .. #sellQueue .. " grey item(s)...")
+        sellTimer = 0
+        ScheduleDisplayWork()
+    end
+end
+
+-- Sort bags/bank: merge stacks first, then order by category,
+-- quality (descending) and name, with empty slots at the end.
+-- One move per tick, re-planning from the live bag state each time,
+-- so locked slots and specialized bags (herb, mining, ...) are
+-- handled by waiting or skipping instead of corrupting the order.
+local function SortItemInfo(bag, slot)
+    local link = GetContainerItemLink(bag, slot)
+    if not link then return nil end
+    local _, count, locked, quality = GetContainerItemInfo(bag, slot)
+    local name, itemQuality, itemType, itemSubType, equipLoc,
+        _, _, _, stackCount = GetCachedItemInfo(link)
+    quality = itemQuality or quality or 1
+    name = name or ItemName(link) or ""
+    local isQuest = false
+    if GetContainerItemQuestInfo then
+        isQuest = GetContainerItemQuestInfo(bag, slot)
+    end
+    return {
+        id = tonumber(link:match("item:(%d+)")) or 0,
+        mergeKey = link:match("item:([%d:]+)") or link,
+        name = name,
+        quality = quality,
+        count = count or 1,
+        locked = locked,
+        stackCount = stackCount or 1,
+        family = (GetItemFamily and GetItemFamily(link)) or 0,
+        category = ItemCategory(quality, itemType, itemSubType,
+            equipLoc, isQuest),
+    }
+end
+
+local function SortLess(a, b)
+    if a.category ~= b.category then return a.category < b.category end
+    if a.quality ~= b.quality then return a.quality > b.quality end
+    local nameA, nameB = a.name:lower(), b.name:lower()
+    if nameA ~= nameB then return nameA < nameB end
+    if a.id ~= b.id then return a.id < b.id end
+    return a.count > b.count
+end
+
+local function SameSortKey(a, b)
+    if not a or not b then return a == b end
+    return a.category == b.category and a.quality == b.quality
+        and a.name:lower() == b.name:lower() and a.id == b.id
+        and a.count == b.count
+end
+
+-- Can this item go into a slot of the given bag? Specialized bags
+-- (herb, mining, enchanting, ...) only accept matching item families.
+local function BagAccepts(bagType, item)
+    if not bagType or bagType == 0 then return true end
+    if not item or not item.family or item.family == 0 then
+        return false
+    end
+    return bit.band(item.family, bagType) ~= 0
+end
+
+local function StopSort(msg)
+    if not sortState then return end
+    sortState = nil
+    -- Footer buttons are plain frames now, so re-enabling
+    -- them is safe even when the sort stops at combat start.
+    if sortButton then sortButton:Enable() end
+    if bankSortButton then bankSortButton:Enable() end
+    if junkButton then junkButton:Enable() end
+    if buySlotButton then buySlotButton:Enable() end
+    if UpdateLoaderWatch then UpdateLoaderWatch() end
+    if msg then Print(msg) end
+end
+
+local function StartSort(kind)
+    if InCombatLockdown() then
+        Print("Cannot sort in combat.")
+        return
+    end
+    if sortState then
+        Print("Already sorting, please wait.")
+        return
+    end
+    if #sellQueue > 0 then
+        Print("Wait for Sell junk to finish first.")
+        return
+    end
+    local bagIds
+    if kind == "bank" then
+        if not bankOpen or not bankFrame or not bankFrame:IsShown() then
+            Print("Open the bank to sort it.")
+            return
+        end
+        bagIds = BankBagIds()
+    else
+        if not frame then return end
+        if not bagsOpen then
+            ShowWindow(frame)
+            Refresh()
+        end
+        bagIds = { 0, 1, 2, 3, 4 }
+    end
+    sortState = {
+        kind = kind,
+        bagIds = bagIds,
+        phase = "merge",
+        nextTime = 0,
+        moves = 0,
+        stall = 0,
+        lastMoveKey = nil,
+        repeatCount = 0,
+        skipMerge = {},
+    }
+    if sortButton then sortButton:Disable() end
+    if bankSortButton then bankSortButton:Disable() end
+    if junkButton then junkButton:Disable() end
+    if kind == "bank" and buySlotButton then buySlotButton:Disable() end
+    Print(kind == "bank" and "Sorting bank..." or "Sorting bags...")
+    ScheduleDisplayWork()
+end
+
+-- Guard against a move that silently fails on the server: if the
+-- exact same move is planned many times in a row, give up on it.
+local function RepeatedMove(key)
+    if sortState.lastMoveKey == key then
+        sortState.repeatCount = sortState.repeatCount + 1
+    else
+        sortState.lastMoveKey = key
+        sortState.repeatCount = 1
+    end
+    return sortState.repeatCount > 12
+end
+
+-- Pickup src, place/swap/merge onto dst, put any remainder back.
+-- Never deletes: if something stays on the cursor it is left there
+-- and the sorter waits instead of touching it.
+local function SortMove(src, dst)
+    PickupContainerItem(src.bag, src.slot)
+    if CursorHasItem() then
+        PickupContainerItem(dst.bag, dst.slot)
+    end
+    if CursorHasItem() then
+        PickupContainerItem(src.bag, src.slot)
+    end
+end
+
+local function SortTick()
+    if not sortState then return end
+    if InCombatLockdown() then
+        StopSort("Sort stopped: entered combat.")
+        return
+    end
+    local now = GetTime()
+    if now < sortState.nextTime then return end
+    sortState.nextTime = now + 0.08
+
+    if sortState.kind == "bank" then
+        if not bankOpen or not bankFrame or not bankFrame:IsShown() then
+            StopSort("Sort stopped.")
+            return
+        end
+    elseif not frame or not bagsOpen then
+        StopSort("Sort stopped.")
+        return
+    end
+
+    if CursorHasItem() then
+        sortState.stall = sortState.stall + 1
+        if sortState.stall > 100 then
+            StopSort("Sort stopped: cursor is busy.")
+        end
+        return
+    end
+    if sortState.moves > 600 then
+        StopSort("Sort stopped: too many moves.")
+        return
+    end
+
+    -- snapshot current slots
+    local entries = {}
+    local bagTypes = {}
+    for _, bag in ipairs(sortState.bagIds) do
+        local _, bagType = GetContainerNumFreeSlots(bag)
+        bagTypes[bag] = bagType or 0
+        local size = GetContainerNumSlots(bag) or 0
+        for slot = 1, size do
+            local item = SortItemInfo(bag, slot)
+            entries[#entries + 1] = {
+                bag = bag,
+                slot = slot,
+                item = item,
+                locked = item and item.locked or false,
+            }
+        end
+    end
+
+    -- phase 1: merge partial stacks of the same item
+    if sortState.phase == "merge" then
+        local mergeWait = false
+        for i = 1, #entries do
+            local a = entries[i]
+            if a.item and a.item.count < a.item.stackCount then
+                for j = i + 1, #entries do
+                    local b = entries[j]
+                    if b.item and (a.locked or b.locked)
+                        and b.item.mergeKey == a.item.mergeKey
+                        and b.item.count < b.item.stackCount then
+                        mergeWait = true
+                    end
+                    if b.item and not a.locked and not b.locked
+                        and b.item.mergeKey == a.item.mergeKey
+                        and not sortState.skipMerge[a.item.mergeKey]
+                        and b.item.count < b.item.stackCount then
+                        local key = "merge:" .. a.item.mergeKey
+                            .. ":" .. a.bag .. ":" .. a.slot
+                            .. ":" .. a.item.count
+                            .. ":" .. b.bag .. ":" .. b.slot
+                            .. ":" .. b.item.count
+                        if RepeatedMove(key) then
+                            sortState.skipMerge[a.item.mergeKey] = true
+                        else
+                            -- merge smaller stack into the larger one
+                            if a.item.count >= b.item.count then
+                                SortMove(b, a)
+                            else
+                                SortMove(a, b)
+                            end
+                            sortState.moves = sortState.moves + 1
+                            sortState.stall = 0
+                            return
+                        end
+                    end
+                end
+            end
+        end
+        if mergeWait and sortState.stall < 25 then
+            sortState.stall = sortState.stall + 1
+            return
+        end
+        sortState.stall = 0
+        sortState.phase = "sort"
+    end
+
+    -- phase 2: order items, empty slots at the end
+    local items = {}
+    for _, entry in ipairs(entries) do
+        if entry.item then
+            items[#items + 1] = entry.item
+        end
+    end
+    table.sort(items, SortLess)
+
+    local sorted = true
+    local lockedWait = false
+    for i = 1, #items do
+        local entry = entries[i]
+        if not SameSortKey(entry.item, items[i]) then
+            sorted = false
+            if entry.locked then
+                lockedWait = true
+            else
+                for j = i + 1, #entries do
+                    local other = entries[j]
+                    if other.item
+                        and SameSortKey(other.item, items[i])
+                        and BagAccepts(bagTypes[entry.bag], other.item)
+                        and (not entry.item
+                            or BagAccepts(bagTypes[other.bag], entry.item)) then
+                        if other.locked then
+                            lockedWait = true
+                        else
+                            local key = "swap:" .. entry.bag
+                                .. ":" .. entry.slot
+                                .. ":" .. other.bag .. ":" .. other.slot
+                                .. ":" .. other.item.id
+                                .. ":" .. other.item.count
+                            if RepeatedMove(key) then
+                                StopSort("Sort done. Some items "
+                                    .. "could not be moved.")
+                                return
+                            end
+                            SortMove(other, entry)
+                            sortState.moves = sortState.moves + 1
+                            sortState.stall = 0
+                            return
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if sorted then
+        StopSort("Sort done.")
+    elseif lockedWait then
+        sortState.stall = sortState.stall + 1
+        if sortState.stall > 75 then
+            StopSort("Sort stopped: some items stayed locked.")
+        end
+    else
+        -- nothing can move (e.g. specialized bags block the rest)
+        StopSort("Sort done. Some items could not be moved.")
+    end
+end
+
+local function SellTick()
+    if #sellQueue == 0 then return end
+    if InCombatLockdown() then return end
+    if GetTime() < sellTimer then return end
+    sellTimer = GetTime() + 0.15
+    if not (MerchantFrame and MerchantFrame:IsShown()) then
+        wipe(sellQueue)
+        return
+    end
+    local entry = table.remove(sellQueue, 1)
+    -- re-check: the slot may have changed since queueing
+    local _, _, locked, _, _, _, link =
+        GetContainerItemInfo(entry.bag, entry.slot)
+    local _, quality, _, _, _, sellPrice =
+        GetCachedItemInfo(link)
+    if quality == 0 and not locked
+        and sellPrice and sellPrice > 0 then
+        UseContainerItem(entry.bag, entry.slot)
+    end
+end
+
 -- ITEM_LOCK_CHANGED for one slot: update just that slot
 -- (found through the layout's bag:slot map), or coalesce
 -- a dimming pass when the event does not name a slot in
@@ -2705,6 +3096,9 @@ end
 local function Toggle()
     if bagsOpen then
         HideWindow(frame)
+        if sortState and sortState.kind == "bags" then
+            StopSort("Sort stopped.")
+        end
     else
         ShowWindow(frame)
         -- Clear any stuck right-click context before Refresh
@@ -2713,6 +3107,21 @@ local function Toggle()
             SyncRightClickContexts()
         end
         Refresh()
+    end
+end
+
+-- Gold FontAwesome icon at the left of a footer button, text
+-- shifted right to clear it. Child texture only: no mouse of
+-- its own, so the button's closed-state mouse guard covers it.
+local function AddButtonIcon(button, texturePath)
+    local tex = button:CreateTexture(nil, "OVERLAY")
+    tex:SetSize(14, 14)
+    tex:SetPoint("LEFT", button, "LEFT", 6, 0)
+    tex:SetTexture(texturePath)
+    local label = button:GetFontString()
+    if label then
+        label:ClearAllPoints()
+        label:SetPoint("CENTER", button, "CENTER", 9, 0)
     end
 end
 
@@ -3239,6 +3648,9 @@ local function CreateMainFrame()
         SyncSecureOverlays(frame)
     end)
     frame:SetScript("OnHide", function()
+        if sortState and sortState.kind == "bags" then
+            StopSort("Sort stopped.")
+        end
         if bagsIntentionalHide then
             bagsIntentionalHide = false
             SyncSecureOverlays(frame)
@@ -3287,6 +3699,30 @@ local function CreateMainFrame()
     footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     footerText:SetPoint("BOTTOMLEFT", PADDING + 4, 14)
     footerText:SetJustifyH("LEFT")
+
+    junkButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    junkButton:SetWidth(98)
+    junkButton:SetHeight(20)
+    junkButton:SetPoint("BOTTOMRIGHT", -PADDING, 10)
+    junkButton:SetText("Sell junk")
+    AddButtonIcon(junkButton,
+        "Interface\\AddOns\\BagForever\\media\\sell")
+    RegisterMouseControl(frame, junkButton)
+    junkButton:SetScript("OnClick", function()
+        if bagsOpen then SellJunk() end
+    end)
+
+    sortButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    sortButton:SetWidth(64)
+    sortButton:SetHeight(20)
+    sortButton:SetPoint("RIGHT", junkButton, "LEFT", -4, 0)
+    sortButton:SetText("Sort")
+    AddButtonIcon(sortButton,
+        "Interface\\AddOns\\BagForever\\media\\sort")
+    RegisterMouseControl(frame, sortButton)
+    sortButton:SetScript("OnClick", function()
+        if bagsOpen then StartSort("bags") end
+    end)
 
     frame:RegisterEvent("BAG_UPDATE")
     frame:RegisterEvent("BAG_UPDATE_COOLDOWN")
@@ -3441,6 +3877,9 @@ local function CreateBankFrame()
         SyncSecureOverlays(bankFrame)
     end)
     bankFrame:SetScript("OnHide", function()
+        if sortState and sortState.kind == "bank" then
+            StopSort("Sort stopped.")
+        end
         SyncSecureOverlays(bankFrame)
         if visuallyHidden[bankFrame] then RestoreVisual(bankFrame) end
         pendingShow[bankFrame] = nil
@@ -3519,6 +3958,19 @@ local function CreateBankFrame()
             costText = tostring(cost)
         end
         StaticPopup_Show("BAGFOREVER_BUY_BANK_SLOT", costText)
+    end)
+
+    bankSortButton = CreateFrame("Button", nil, bankFrame,
+        "UIPanelButtonTemplate")
+    bankSortButton:SetWidth(64)
+    bankSortButton:SetHeight(20)
+    bankSortButton:SetPoint("RIGHT", buySlotButton, "LEFT", -4, 0)
+    bankSortButton:SetText("Sort")
+    AddButtonIcon(bankSortButton,
+        "Interface\\AddOns\\BagForever\\media\\sort")
+    RegisterMouseControl(bankFrame, bankSortButton)
+    bankSortButton:SetScript("OnClick", function()
+        if WindowIsOpen(bankFrame) then StartSort("bank") end
     end)
 
     bankFrame:RegisterEvent("BANKFRAME_OPENED")
@@ -3687,14 +4139,16 @@ end
 local loader = CreateFrame("Frame")
 -- The only OnUpdate in the addon, and it is not always
 -- on: UpdateLoaderWatch installs it only while a drag,
--- a combat-open reshow or scheduled display work is
--- pending, and removes it when nothing is. Scheduled
--- work is the coalescing point for event bursts -- a
--- dozen BAG_UPDATEs in one frame become one refresh on
--- the next frame -- and it is display only: it redraws
--- slots, spirals, dimming and the footer, and never
--- picks up, uses, sells or moves an item.
+-- a combat-open reshow, scheduled display work, a Sort
+-- or a Sell junk queue is pending, and removes it when
+-- nothing is. Scheduled refresh work is the coalescing
+-- point for event bursts -- a dozen BAG_UPDATEs in one
+-- frame become one refresh on the next frame -- and
+-- only redraws; Sort/Sell junk ticks run here too, only
+-- after the player clicks those buttons.
 local function LoaderOnUpdate()
+    SortTick()
+    SellTick()
     if dragDirectWindow
         and not IsMouseButtonDown("LeftButton") then
         StopWindowDrag(dragDirectWindow, dragDirectSave)
@@ -3760,7 +4214,8 @@ local function LoaderOnUpdate()
     UpdateLoaderWatch()
 end
 UpdateLoaderWatch = function()
-    if dragDirectWindow or bagsNeedsReshow
+    if dragDirectWindow or bagsNeedsReshow or sortState
+        or #sellQueue > 0
         or scheduledRefresh or scheduledBankRefresh
         or scheduledBankCache or scheduledCooldowns
         or scheduledMoney or scheduledLockDim then
@@ -4089,10 +4544,15 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             Print("Applies when combat ends.")
         end
         DeferOrRun(ApplyCombatOpenMode, "combatOpenMode")
+    elseif msg == "sort" then
+        StartSort("bags")
+    elseif msg == "sortbank" then
+        StartSort("bank")
     elseif msg == "version" then
         Print("version " .. VERSION .. " - " .. REPO_URL)
     elseif msg == "help" then
-        Print("/bagforever - toggle | reset - position | "
+        Print("/bagforever - toggle | sort - sort bags | "
+            .. "sortbank - sort bank | reset - position | "
             .. "default - default bags | combatopen - open in "
             .. "combat toggle | scale 1.2 - size | "
             .. "version - version and download link | debug - diagnostics")

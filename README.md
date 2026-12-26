@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.11
+Version: 1.5.12
 
 ## Install
 
@@ -19,7 +19,8 @@ Version: 1.5.11
    folder holds the gold FontAwesome icons: `search.tga`,
    `equip.tga`, `consum.tga`,
    `trade.tga`, `quest.tga`, `misc.tga`,
-   `bank.tga`, `close.tga` and `slots.tga`).
+   `bank.tga`, `close.tga`, `slots.tga`, `sort.tga` and
+   `sell.tga`).
 2. Log in (or `/reload` if you are already in game) and make sure
    BagForever is enabled on the character select AddOns list.
 3. Press **B** or click a bag on the bag bar — BagForever opens
@@ -91,7 +92,11 @@ Version: 1.5.11
   on the Bank window), and a gold FontAwesome x close button on
   dark red.
 - Footer shows your gold and free/total slots, marked with a
-  gold FontAwesome grid icon.
+  gold FontAwesome grid icon, plus **Sort** (merge stacks,
+  then order by category, quality and name, empty slots
+  last) and **Sell junk** (at a merchant, sell every grey
+  item with a vendor price, one at a time) buttons with
+  gold FontAwesome icons. Both stop/refuse in combat.
 - Draggable windows; positions and scale are remembered per account
   (`BagForeverDB` SavedVariables). Dragging by the title bar (or
   empty grid space) moves the window itself, including during
@@ -145,6 +150,8 @@ Version: 1.5.11
 - The row under the search box shows your seven bank bag slots:
   drop a bag onto an empty purchased slot to equip it there.
   Slots you have not bought yet are dark.
+- **Sort** button in the bank footer sorts the bank like
+  the bags Sort button.
 - **"Buy slot"** button in the footer shows the price of the next
   bank bag slot and asks for confirmation before buying. It
   disappears once all seven slots are purchased.
@@ -155,6 +162,8 @@ Version: 1.5.11
 ## Slash commands
 
 - `/bagforever` or `/bforever` — open/close the bags window
+- `/bagforever sort` — sort bags
+- `/bagforever sortbank` — sort bank
 - `/bagforever reset` — reset window positions and scale
 - `/bagforever default` — toggle back to the default Blizzard bags
   and bank window (run again to return to BagForever)
@@ -245,10 +254,11 @@ Version: 1.5.11
   the Bags window.
 
 - The installed version is shown next to the "Bags" title.
-  BagForever sends no addon-channel traffic and never acts
-  on its own: every item action is one stock click by the
-  player (pick up, use/sell/deposit on right-click, split,
-  socket, dress up), exactly like the default bags. Check
+  BagForever sends no addon-channel traffic. Apart from
+  the player-clicked Sort and Sell junk buttons, every
+  item action is one stock click by the player (pick up,
+  use/sell/deposit on right-click, split, socket, dress
+  up), exactly like the default bags. Check
   https://github.com/grimgravy/BagForever manually for
   updates.
 
@@ -381,3 +391,16 @@ single item; Ctrl+left-click dresses up.
   redraws -- it never picks up, uses, sells or moves
   an item. Replace BagForever.lua AND BagForever.toc
   (keep the media folder) and /reload.
+
+- 1.5.12: Sort and Sell junk restored at the player's
+  request (they were removed in 1.5.10; that removal was
+  not wanted). The Bags footer again has Sort and
+  Sell junk buttons, the Bank footer again has Sort, and
+  /bagforever sort / sortbank work again, with the gold
+  sort/sell icons. The 1.5.11 freeze fixes are kept:
+  Sort/Sell junk ticks run through the single loader
+  OnUpdate, which is enabled only while a sort or sell
+  queue is active, and item info comes from the cache.
+  The addon-channel update notice stays removed.
+  Replace BagForever.lua AND BagForever.toc (keep the
+  media folder) and /reload.
