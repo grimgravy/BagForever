@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.10
+Version: 1.5.11
 
 ## Install
 
@@ -352,3 +352,32 @@ single item; Ctrl+left-click dresses up.
   on its own. Search, quality/type filters, item counts
   and tooltips are display only. Sell grey items and
   arrange bags by hand, like the default UI.
+
+- 1.5.11: freeze audit, display only. Bag/bank events
+  no longer redraw a whole window per event: bursts
+  (loot, mail, bank deposits, cooldowns, locks) are
+  coalesced into one next-frame refresh, a closed
+  window is not redrawn at all (it refreshes on next
+  open; equipping/removing a bag while closed still
+  re-lays-out once so secure slot attributes stay
+  correct for a combat open), and each window ignores
+  events for the other window's containers. Search
+  typing and filter clicks only re-dim slots instead
+  of re-laying-out the grid and re-seating every
+  secure overlay per keystroke; cooldown, lock and
+  money events update only spirals, the one locked
+  slot, or the footer. Item info, tooltip quantities,
+  slot lists, layout, filter rows, footers, bank-bag
+  row, text-region and mouse sweeps, and secure
+  overlay position/mouse/attributes are cached and
+  only rewritten when they actually change, hover no
+  longer rewrites every overlay's right-click mode,
+  deferred combat-end actions are coalesced by kind,
+  and the single OnUpdate script only runs while a
+  drag, a reshow or scheduled display work is pending
+  instead of every frame. Behavior is unchanged and
+  still stock click-for-click: no Sort, no Sell junk,
+  no update broadcast, and the scheduled refresh only
+  redraws -- it never picks up, uses, sells or moves
+  an item. Replace BagForever.lua AND BagForever.toc
+  (keep the media folder) and /reload.

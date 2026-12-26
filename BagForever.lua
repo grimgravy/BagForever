@@ -1,4 +1,4 @@
--- BagForever 1.5.10: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.11: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.10"
+local VERSION = "1.5.11"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -109,6 +109,50 @@ local overlaysStale = {}
 local deferredActions = {}
 local pendingRefresh = false
 local pendingBankRefresh = false
+-- Freeze audit (1.5.11): event bursts (loot, mail, bank
+-- deposits, cooldowns, locks) used to run a full grid
+-- layout + secure-overlay sync per event, even with the
+-- windows closed. Now events only mark a window dirty and
+-- schedule ONE display refresh for the next frame; a
+-- closed window is not redrawn at all (the dirty flag
+-- makes the next open redraw), and cooldown / lock /
+-- money / search / filter changes take light paths that
+-- touch only what changed. The scheduled work is display
+-- only -- it never picks up, uses, sells or moves an
+-- item, exactly like every other refresh here.
+local bagsDirty = true
+local bankDirty = true
+local scheduledRefresh = false
+local scheduledBankRefresh = false
+local scheduledBankCache = false
+local scheduledCooldowns = false
+local scheduledMoney = false
+local scheduledLockDim = false
+-- Assigned with the loader at the bottom; enables its
+-- OnUpdate only while a drag, a reshow or scheduled
+-- display work is actually pending, instead of running
+-- a script every frame for the whole session.
+local UpdateLoaderWatch
+local function ScheduleDisplayWork()
+    if UpdateLoaderWatch then UpdateLoaderWatch() end
+end
+local function ScheduleRefresh()
+    bagsDirty = true
+    scheduledRefresh = true
+    ScheduleDisplayWork()
+end
+local function ScheduleBankRefresh()
+    bankDirty = true
+    scheduledBankRefresh = true
+    ScheduleDisplayWork()
+end
+local function ScheduleBankCache()
+    scheduledBankCache = true
+    ScheduleDisplayWork()
+end
+-- Forward-declared: defined with the item caches below,
+-- but hover/cursor code above already calls it at runtime.
+local GetCachedItemInfo
 -- Visual-hide state for closing a window during combat in
 -- clean (combat-open off) mode: alpha 0 at once, real Hide
 -- when combat ends, so reopening during the same combat is
@@ -134,6 +178,10 @@ local pendingShow = {}
 local bagsOpen = false
 local bagsFrameHidden = false
 local bagsNeedsReshow = false
+local function SetBagsNeedsReshow(value)
+    bagsNeedsReshow = value
+    ScheduleDisplayWork()
+end
 -- Effective combat-open mode. The SavedVariables flag
 -- (db.combatOpen, default on since 1.4.1) is only applied
 -- to this out of combat, so toggling the slash command during combat cannot
@@ -174,6 +222,7 @@ local rightClickContext = {}
 -- (repair, spell targeting, a held item) are left alone.
 local hoveredButton
 local cursorSetByUs = false
+local lastCursorKey
 
 -- Is the window a slot button belongs to actually open (not
 -- alpha-0 closed / visually hidden / queued)? In combat-open
@@ -211,6 +260,7 @@ local function UpdateHoverCursor()
     if GetCursorInfo() then
         -- Holding an item/spell/etc.: the game owns the cursor.
         cursorSetByUs = false
+        lastCursorKey = nil
         return
     end
     local button = hoveredButton
@@ -222,7 +272,8 @@ local function UpdateHoverCursor()
     if button and button.bag and button.link then
         if IsControlKeyDown() and not IsShiftKeyDown()
             and not IsAltKeyDown() then
-            local equipLoc = select(9, GetItemInfo(button.link))
+            local _, _, _, _, equipLoc =
+                GetCachedItemInfo(button.link)
             if equipLoc and equipLoc ~= "" then
                 desired = "inspect"
             end
@@ -230,12 +281,19 @@ local function UpdateHoverCursor()
         if not desired and rightClickContext.merchant then
             local _, _, locked =
                 GetContainerItemInfo(button.bag, button.slot)
-            local sellPrice = select(11, GetItemInfo(button.link))
+            local _, _, _, _, _, sellPrice =
+                GetCachedItemInfo(button.link)
             if not locked and sellPrice and sellPrice > 0 then
                 desired = "sell"
             end
         end
     end
+    -- Refresh/modifier/context paths call this constantly;
+    -- only touch the cursor when the answer actually changed.
+    local key = desired and (desired .. ":"
+        .. tostring(button.bag) .. ":" .. tostring(button.slot))
+    if key == lastCursorKey then return end
+    lastCursorKey = key
     if desired == "inspect" then
         ShowInspectCursor()
         cursorSetByUs = true
@@ -333,24 +391,40 @@ local function AddStatDiffLines(tip, newLink, equippedLink)
     end
 end
 
+local compareShownKey
 local function HideCompareTooltips()
+    compareShownKey = nil
     if ShoppingTooltip1 then ShoppingTooltip1:Hide() end
     if ShoppingTooltip2 then ShoppingTooltip2:Hide() end
 end
 local function ShowCompareTooltips(button)
-    HideCompareTooltips()
     -- Shift only: Alt (or Ctrl) never compares, like the
     -- default bags.
     if not IsShiftKeyDown() or IsAltKeyDown()
         or IsControlKeyDown()
-        or not button or not button.link then return end
+        or not button or not button.link then
+        HideCompareTooltips()
+        return
+    end
     if not ShoppingTooltip1 then return end
-    local equipLoc = select(9, GetItemInfo(button.link))
+    -- MODIFIER_STATE_CHANGED fires for every modifier, not
+    -- just Shift; rebuilding the compare tooltips (with
+    -- GetItemStats diffs) for the same hovered item is
+    -- wasted work. A full Refresh clears this key, so an
+    -- equip swap still re-compares.
+    local key = tostring(button) .. button.link
+    if key == compareShownKey and ShoppingTooltip1:IsShown() then
+        return
+    end
+    HideCompareTooltips()
+    compareShownKey = key
+    local _, _, _, _, equipLoc = GetCachedItemInfo(button.link)
     local slots = equipLoc and EQUIP_SLOTS[equipLoc]
     if not slots then return end
     local shown = 0
     for _, invSlot in ipairs(slots) do
-        if GetInventoryItemLink("player", invSlot) then
+        local equippedLink = GetInventoryItemLink("player", invSlot)
+        if equippedLink then
             shown = shown + 1
             local tip = shown == 1 and ShoppingTooltip1 or ShoppingTooltip2
             if tip then
@@ -362,8 +436,7 @@ local function ShowCompareTooltips(button)
                 end
                 tip:SetInventoryItem("player", invSlot)
                 tip:AddLine("Currently Equipped", 0.5, 0.5, 0.5)
-                AddStatDiffLines(tip, button.link,
-                    GetInventoryItemLink("player", invSlot))
+                AddStatDiffLines(tip, button.link, equippedLink)
                 tip:Show()
             end
         end
@@ -379,9 +452,23 @@ local function ButtonOnLeave(self)
     UpdateHoverCursor()
 end
 
-local function DeferOrRun(action)
+-- Deferred (combat-end) actions, coalesced by key: a
+-- context flip, mode toggle or bank suppress requested
+-- ten times during one combat runs once at combat end,
+-- with the latest closure, instead of queueing ten
+-- copies that each loop every secure overlay.
+local function DeferOrRun(action, key)
     if InCombatLockdown() then
-        deferredActions[#deferredActions + 1] = action
+        if key then
+            for _, entry in ipairs(deferredActions) do
+                if entry.key == key then
+                    entry.action = action
+                    return
+                end
+            end
+        end
+        deferredActions[#deferredActions + 1] =
+            { action = action, key = key }
     else
         action()
     end
@@ -426,16 +513,22 @@ local function ApplyRightClickMode()
         for _, store in ipairs({ buttons, bankButtons }) do
             for _, button in ipairs(store) do
                 local overlay = button.secureOverlay
-                if overlay then
+                -- Only overlays whose type2 actually changes
+                -- get a SetAttribute; hover/pre-click syncs
+                -- used to rewrite all ~200 every time.
+                if overlay and overlay.bfAttrType2 ~= mode then
+                    overlay.bfAttrType2 = mode
                     overlay:SetAttribute("type2", mode)
                 end
             end
         end
-    end)
+    end, "rightClickMode")
 end
 
 local function SetRightClickContext(name, active)
-    rightClickContext[name] = active or nil
+    active = active or nil
+    if rightClickContext[name] == active then return end
+    rightClickContext[name] = active
     ApplyRightClickMode()
     UpdateHoverCursor()
 end
@@ -454,10 +547,21 @@ end
 -- itself at the next interaction. AuctionFrame and
 -- GuildBankFrame are load-on-demand, hence the nil checks.
 local function SyncRightClickContexts()
-    rightClickContext.merchant =
-        (MerchantFrame and MerchantFrame:IsShown()) or nil
-    rightClickContext.bank =
-        (bankOpen or (BankFrame and BankFrame:IsShown())) or nil
+    -- This runs on every slot hover and right-click, so it
+    -- must be a cheap no-op when nothing actually changed:
+    -- only a real context flip rewrites overlay type2s.
+    local changed = false
+    local function setContext(name, value)
+        value = value or nil
+        if rightClickContext[name] ~= value then
+            rightClickContext[name] = value
+            changed = true
+        end
+    end
+    setContext("merchant",
+        MerchantFrame and MerchantFrame:IsShown())
+    setContext("bank",
+        bankOpen or (BankFrame and BankFrame:IsShown()))
     -- Mail is only a context on the Send Mail tab: that is
     -- the only state where UseContainerItem attaches instead
     -- of using/equipping (and the only mail exception to its
@@ -467,17 +571,18 @@ local function SyncRightClickContexts()
     -- blocked-action error on a usable item. Switching tabs
     -- fires no event, but this re-derivation runs on hover
     -- and before a click, so it settles before either.
-    rightClickContext.mail =
-        (MailFrame and MailFrame:IsShown()
-            and SendMailFrame and SendMailFrame:IsShown()) or nil
-    rightClickContext.trade =
-        (TradeFrame and TradeFrame:IsShown()) or nil
-    rightClickContext.auction =
-        (AuctionFrame and AuctionFrame:IsShown()) or nil
-    rightClickContext.guildbank =
-        (GuildBankFrame and GuildBankFrame:IsShown()) or nil
-    ApplyRightClickMode()
-    UpdateHoverCursor()
+    setContext("mail",
+        MailFrame and MailFrame:IsShown()
+            and SendMailFrame and SendMailFrame:IsShown())
+    setContext("trade", TradeFrame and TradeFrame:IsShown())
+    setContext("auction",
+        AuctionFrame and AuctionFrame:IsShown())
+    setContext("guildbank",
+        GuildBankFrame and GuildBankFrame:IsShown())
+    if changed then
+        ApplyRightClickMode()
+        UpdateHoverCursor()
+    end
 end
 
 -- Hide/show every FontString region in a window (recursively).
@@ -495,25 +600,43 @@ end
 -- intentionally hidden text (search label, empty-slot counts)
 -- stays hidden; Refresh on open re-syncs counts/markers anyway.
 local function SetTextRegionsHidden(window, hidden)
-    local function walk(frame)
-        for _, region in ipairs({ frame:GetRegions() }) do
-            if region:GetObjectType() == "FontString" then
-                if hidden then
-                    if region:IsShown() then
-                        region.bfHiddenByUs = true
-                        region:Hide()
-                    end
-                elseif region.bfHiddenByUs then
-                    region.bfHiddenByUs = nil
-                    region:Show()
+    -- State guard + cached region list: SyncBagsWindow
+    -- calls this on every open/close/refresh-while-closed,
+    -- and the recursive walk allocated a table per frame
+    -- in the window every time. The list is invalidated
+    -- when a new slot button is created (CreateSlotButton);
+    -- a count/quest FontString created while hidden is
+    -- plain text under an alpha-0 frame, and the coin
+    -- escapes this exists for live in the footer / buy
+    -- button, which exist before the first hide.
+    if window.bfTextHiddenState == hidden then return end
+    window.bfTextHiddenState = hidden
+    if not window.bfTextRegions then
+        local regions = {}
+        local function walk(frame)
+            for _, region in ipairs({ frame:GetRegions() }) do
+                if region:GetObjectType() == "FontString" then
+                    regions[#regions + 1] = region
                 end
             end
+            for _, child in ipairs({ frame:GetChildren() }) do
+                walk(child)
+            end
         end
-        for _, child in ipairs({ frame:GetChildren() }) do
-            walk(child)
+        walk(window)
+        window.bfTextRegions = regions
+    end
+    for _, region in ipairs(window.bfTextRegions) do
+        if hidden then
+            if region:IsShown() then
+                region.bfHiddenByUs = true
+                region:Hide()
+            end
+        elseif region.bfHiddenByUs then
+            region.bfHiddenByUs = nil
+            region:Show()
         end
     end
-    walk(window)
 end
 
 -- Match a window's mouse state to its open state, so a closed
@@ -530,6 +653,12 @@ local function RegisterMouseControl(window, control)
     if not window or not control then return end
     window.bfMouseControls = window.bfMouseControls or {}
     window.bfMouseControls[#window.bfMouseControls + 1] = control
+    -- A control registered after the window's mouse state
+    -- was applied starts in that state, not mouse-enabled
+    -- over a closed window.
+    if window.bfMouseOpen ~= nil then
+        control:EnableMouse(window.bfMouseOpen)
+    end
 end
 
 -- Sync a window's secure slot overlays over its plain slots.
@@ -563,14 +692,43 @@ local function SyncSecureOverlays(window)
     if not lockdown then
         overlaysStale[window] = nil
     end
+    -- Window-level signature: this is called from OnShow,
+    -- Toggle, Refresh, scroll, drag-stop, combat end and
+    -- more, often several times for one user action. If
+    -- open/stale/lockdown/layout/position/scale/scroll
+    -- are all unchanged, every overlay is already seated
+    -- and the whole loop is skipped. The lockdown flag is
+    -- in the signature, so the combat-end call always
+    -- re-runs and settles mouse/hit rects deferred in
+    -- combat, even at the same position.
+    local sig = table.concat({
+        open and 1 or 0,
+        lockdown and 1 or 0,
+        overlaysStale[window] and 1 or 0,
+        window:IsShown() and 1 or 0,
+        #store,
+        window.bfLayoutSig or "",
+        math.floor((window:GetLeft() or 0) * 100 + 0.5),
+        math.floor((window:GetTop() or 0) * 100 + 0.5),
+        math.floor(window:GetEffectiveScale() * 1000 + 0.5),
+        math.floor(UIParent:GetEffectiveScale() * 1000 + 0.5),
+        math.floor((scroll and scroll:GetVerticalScroll()
+            or 0) * 100 + 0.5),
+    }, ":")
+    if window.bfSyncSig == sig then return end
+    window.bfSyncSig = sig
+    local scrollTop = scroll and scroll:GetTop()
+    local scrollBottom = scroll and scroll:GetBottom()
+    local ratio = window:GetEffectiveScale()
+        / UIParent:GetEffectiveScale()
     for _, plain in ipairs(store) do
         local topOver, bottomOver = 0, 0
+        local plainTop = plain:GetTop()
         local inView = plain:IsShown()
-        if inView and scroll and plain:GetTop()
-            and scroll:GetTop() then
-            topOver = math.max(0, plain:GetTop() - scroll:GetTop())
+        if inView and scrollTop and plainTop then
+            topOver = math.max(0, plainTop - scrollTop)
             bottomOver = math.max(0,
-                scroll:GetBottom() - plain:GetBottom())
+                scrollBottom - plain:GetBottom())
             if topOver >= SLOT_SIZE or bottomOver >= SLOT_SIZE then
                 inView = false
             end
@@ -580,40 +738,68 @@ local function SyncSecureOverlays(window)
         -- in or out of combat, so a closed window frees the
         -- grid at once and an opened one shows tooltips and
         -- takes left clicks even before the secure overlays
-        -- re-sync at combat end.
-        plain:EnableMouse(active)
-        if active then
-            plain:SetHitRectInsets(0, 0, topOver, bottomOver)
-        else
-            plain:SetHitRectInsets(1000, 1000, 1000, 1000)
+        -- re-sync at combat end. Per-slot caches keep a
+        -- scroll tick from rewriting every slot: only the
+        -- clipped edge rows change hit rects.
+        if plain.bfSyncActive ~= active
+            or plain.bfSyncTopOver ~= topOver
+            or plain.bfSyncBottomOver ~= bottomOver then
+            plain.bfSyncActive = active
+            plain.bfSyncTopOver = topOver
+            plain.bfSyncBottomOver = bottomOver
+            plain:EnableMouse(active)
+            if active then
+                plain:SetHitRectInsets(0, 0, topOver, bottomOver)
+            else
+                plain:SetHitRectInsets(1000, 1000, 1000, 1000)
+            end
         end
         local overlay = plain.secureOverlay
         if overlay then
-            overlay:SetAlpha(active and not overlaysStale[window]
-                and 1 or 0)
+            local alpha = active and not overlaysStale[window]
+                and 1 or 0
+            if overlay.bfSyncAlpha ~= alpha then
+                overlay.bfSyncAlpha = alpha
+                overlay:SetAlpha(alpha)
+            end
             if not lockdown then
-                local ratio = plain:GetEffectiveScale()
-                    / UIParent:GetEffectiveScale()
                 if plain:IsShown() and plain:GetLeft()
-                    and plain:GetTop() then
+                    and plainTop then
                     -- Clip the overlay itself to the visible
                     -- part of a partly scrolled-out slot, so
                     -- its highlight cannot spill over the
                     -- header/footer (it is not scroll-clipped).
                     local visibleHeight = math.max(1,
                         plain:GetHeight() - topOver - bottomOver)
-                    overlay:SetWidth(plain:GetWidth() * ratio)
-                    overlay:SetHeight(visibleHeight * ratio)
-                    overlay:ClearAllPoints()
-                    overlay:SetPoint("TOPLEFT", UIParent,
-                        "BOTTOMLEFT", plain:GetLeft() * ratio,
-                        (plain:GetTop() - topOver) * ratio)
+                    local width = plain:GetWidth() * ratio
+                    local height = visibleHeight * ratio
+                    local left = plain:GetLeft() * ratio
+                    local top = (plainTop - topOver) * ratio
+                    if overlay.bfSyncWidth ~= width
+                        or overlay.bfSyncHeight ~= height then
+                        overlay.bfSyncWidth = width
+                        overlay.bfSyncHeight = height
+                        overlay:SetWidth(width)
+                        overlay:SetHeight(height)
+                    end
+                    if overlay.bfSyncLeft ~= left
+                        or overlay.bfSyncTop ~= top then
+                        overlay.bfSyncLeft = left
+                        overlay.bfSyncTop = top
+                        overlay:ClearAllPoints()
+                        overlay:SetPoint("TOPLEFT", UIParent,
+                            "BOTTOMLEFT", left, top)
+                    end
                 end
-                overlay:EnableMouse(active)
-                if active then
-                    overlay:SetHitRectInsets(0, 0, 0, 0)
-                else
-                    overlay:SetHitRectInsets(1000, 1000, 1000, 1000)
+                if overlay.bfSyncMouseActive ~= active then
+                    overlay.bfSyncMouseActive = active
+                    overlay:EnableMouse(active)
+                    if active then
+                        overlay:SetHitRectInsets(0, 0, 0, 0)
+                    else
+                        overlay:SetHitRectInsets(
+                            1000, 1000, 1000, 1000)
+                    end
                 end
             end
         end
@@ -622,15 +808,18 @@ end
 
 local function SetWindowMouseState(window)
     local open = WindowIsOpen(window)
-    if window.bfMouseControls then
-        for _, control in ipairs(window.bfMouseControls) do
-            control:EnableMouse(open)
+    if window.bfMouseOpen ~= open then
+        window.bfMouseOpen = open
+        if window.bfMouseControls then
+            for _, control in ipairs(window.bfMouseControls) do
+                control:EnableMouse(open)
+            end
         end
-    end
-    window:EnableMouse(open)
-    if window.scroll then
-        window.scroll:EnableMouse(open)
-        window.scroll:EnableMouseWheel(open)
+        window:EnableMouse(open)
+        if window.scroll then
+            window.scroll:EnableMouse(open)
+            window.scroll:EnableMouseWheel(open)
+        end
     end
     SyncSecureOverlays(window)
 end
@@ -735,9 +924,9 @@ local function ShowWindow(window)
                 -- or an external hide): the loader restores the
                 -- always-shown state when combat ends, when the
                 -- grid and overlays can fully re-sync.
-                bagsNeedsReshow = true
+                SetBagsNeedsReshow(true)
                 if not InCombatLockdown() then
-                    bagsNeedsReshow = false
+                    SetBagsNeedsReshow(false)
                     frame:Show()
                 end
             end
@@ -746,7 +935,7 @@ local function ShowWindow(window)
             return
         end
         -- Default mode: real Show/Hide.
-        bagsNeedsReshow = false
+        SetBagsNeedsReshow(false)
         if visuallyHidden[frame] then
             -- Closed visually during this combat and reopened:
             -- still technically shown, so it comes straight back.
@@ -765,7 +954,7 @@ local function ShowWindow(window)
             -- toggling closed again (HideWindow clears this).
             if not pendingShow[frame] then
                 pendingShow[frame] = true
-                deferredActions[#deferredActions + 1] = function()
+                DeferOrRun(function()
                     if pendingShow[frame] and bagsOpen
                         and not CombatOpenEnabled()
                         and not GetDB().useDefault then
@@ -773,7 +962,7 @@ local function ShowWindow(window)
                         frame:Show()  -- OnShow refreshes
                         SyncBagsWindow()
                     end
-                end
+                end, "showBags")
             end
         else
             pendingShow[frame] = nil
@@ -797,13 +986,13 @@ local function ShowWindow(window)
         -- HideWindow (banking does not work in combat anyway).
         if not pendingShow[window] then
             pendingShow[window] = true
-            deferredActions[#deferredActions + 1] = function()
+            DeferOrRun(function()
                 if pendingShow[window] then
                     pendingShow[window] = nil
                     window:Show()
                     SetWindowMouseState(window)
                 end
-            end
+            end, "showWindow")
         end
     else
         window:Show()
@@ -901,7 +1090,7 @@ local function ApplyCombatOpenMode()
     SetBagsEscEnabled(not combatOpenEffective
         and not GetDB().useDefault)
     pendingShow[frame] = nil
-    bagsNeedsReshow = false
+    SetBagsNeedsReshow(false)
     if GetDB().useDefault then
         -- Default-bags mode owns the frame state (really
         -- hidden); just keep Esc off and overlays inert.
@@ -960,17 +1149,33 @@ local function ItemIDFromLink(link)
     return tonumber(link:match("item:(%d+)"))
 end
 
-local function CountItemInContainers(itemID, firstBag, lastBag)
-    local total = 0
+-- Quantity counts are built once per change and then
+-- read in O(1) per hover. Hovering used to rescan every
+-- bag (and, with the bank open, every bank slot) for
+-- every slot the mouse crossed, and again on every
+-- refresh that re-entered the hovered slot. The maps are
+-- invalidated by the BAG_UPDATE handlers for the bags
+-- they cover; a hover before the scheduled rebuild
+-- rebuilds once, here, instead of scanning per hover.
+local bagsCountCache
+local bankLiveCountCache
+
+local function BuildItemCounts(firstBag, lastBag, skipBags)
+    local counts = {}
     for bag = firstBag, lastBag do
-        for slot = 1, GetContainerNumSlots(bag) or 0 do
-            if ItemIDFromLink(GetContainerItemLink(bag, slot)) == itemID then
-                local _, count = GetContainerItemInfo(bag, slot)
-                total = total + (count or 1)
+        if not (skipBags and bag >= 0 and bag <= 4) then
+            for slot = 1, GetContainerNumSlots(bag) or 0 do
+                local itemID = ItemIDFromLink(
+                    GetContainerItemLink(bag, slot))
+                if itemID then
+                    local _, count = GetContainerItemInfo(bag, slot)
+                    counts[itemID] =
+                        (counts[itemID] or 0) + (count or 1)
+                end
             end
         end
     end
-    return total
+    return counts
 end
 
 local function BankCacheKey()
@@ -979,19 +1184,13 @@ end
 
 local function UpdateBankCache()
     if not bankOpen then return end
+    scheduledBankCache = false
+    -- One scan feeds both the live tooltip map and the
+    -- saved per-character map (string keys, as before).
+    bankLiveCountCache = BuildItemCounts(-1, 11, true)
     local counts = {}
-    for bag = -1, 11 do
-        if bag == -1 or bag >= 5 then
-            for slot = 1, GetContainerNumSlots(bag) or 0 do
-                local itemID = ItemIDFromLink(
-                    GetContainerItemLink(bag, slot))
-                if itemID then
-                    local _, count = GetContainerItemInfo(bag, slot)
-                    counts[tostring(itemID)] =
-                        (counts[tostring(itemID)] or 0) + (count or 1)
-                end
-            end
-        end
+    for itemID, count in pairs(bankLiveCountCache) do
+        counts[tostring(itemID)] = count
     end
     local db = GetDB()
     if not db.bankCounts then db.bankCounts = {} end
@@ -1001,11 +1200,15 @@ end
 local function AddQuantityTooltipLines(bag, slot)
     local itemID = ItemIDFromLink(GetContainerItemLink(bag, slot))
     if not itemID then return end
-    local bagsCount = CountItemInContainers(itemID, 0, 4)
+    if not bagsCountCache then
+        bagsCountCache = BuildItemCounts(0, 4)
+    end
+    local bagsCount = bagsCountCache[itemID] or 0
     local bankCount, bankKnown
     if bankOpen then
-        bankCount = CountItemInContainers(itemID, -1, -1)
-            + CountItemInContainers(itemID, 5, 11)
+        if not bankLiveCountCache then UpdateBankCache() end
+        bankCount = bankLiveCountCache
+            and bankLiveCountCache[itemID] or 0
         bankKnown = true
     else
         local db = GetDB()
@@ -1026,7 +1229,7 @@ end
 
 local function ItemName(link)
     if not link then return nil end
-    local name = GetItemInfo(link)
+    local name = GetCachedItemInfo(link)
     if name then return name end
     -- item not cached yet: pull the name out of the link itself
     return link:match("%[(.-)%]")
@@ -1070,46 +1273,109 @@ local function ItemCategory(quality, itemType, itemSubType, equipLoc, isQuest)
     return 5                                       -- miscellaneous
 end
 
-local function MatchesSearch(bag, slot, text)
-    if not text or text == "" then return true end
-    local link = GetContainerItemLink(bag, slot)
-    local name = ItemName(link)
-    if not name then return false end
-    return name:lower():find(text, 1, true) ~= nil
+-- GetItemInfo, cached by item id. Search, filters, hover
+-- cursor and compare used to call it (plus a fresh
+-- GetContainerItemLink and a name:lower()) for every
+-- slot on every refresh and every hover. Only successful
+-- lookups are cached, so an item the client has not
+-- loaded yet is retried next time instead of being
+-- remembered as unknown. Returns, in order: name,
+-- quality, itemType, itemSubType, equipLoc, sellPrice,
+-- nameLower, baseCategory (category without the quest
+-- flag, which is per-slot; see MatchesSearchAndFilters).
+local itemInfoCache = {}
+local itemInfoCacheCount = 0
+GetCachedItemInfo = function(link)
+    if not link then return nil end
+    local itemID = ItemIDFromLink(link)
+    local cached = itemID and itemInfoCache[itemID]
+    if cached then
+        return cached.name, cached.quality, cached.itemType,
+            cached.itemSubType, cached.equipLoc,
+            cached.sellPrice, cached.nameLower, cached.category
+    end
+    local name, _, quality, _, _, itemType, itemSubType,
+        _, equipLoc, _, sellPrice = GetItemInfo(link)
+    if not name then return nil end
+    cached = {
+        name = name,
+        quality = quality,
+        itemType = itemType,
+        itemSubType = itemSubType,
+        equipLoc = equipLoc,
+        sellPrice = sellPrice,
+        nameLower = name:lower(),
+        category = ItemCategory(quality or 1, itemType,
+            itemSubType, equipLoc, false),
+    }
+    if itemID then
+        if itemInfoCacheCount >= 3000 then
+            itemInfoCache = {}
+            itemInfoCacheCount = 0
+        end
+        itemInfoCache[itemID] = cached
+        itemInfoCacheCount = itemInfoCacheCount + 1
+    end
+    return cached.name, cached.quality, cached.itemType,
+        cached.itemSubType, cached.equipLoc,
+        cached.sellPrice, cached.nameLower, cached.category
 end
 
--- Quality/type filter check. Quality comes from GetItemInfo via
--- the item link (container quality is unreliable on some clients);
--- type reuses the item categories. Combines with text search (AND)
--- in UpdateButton.
-local function MatchesFilters(bag, slot, filter)
-    if not filter or (filter.quality == nil and filter.category == nil) then
-        return true
-    end
-    local link = GetContainerItemLink(bag, slot)
+-- Search text AND quality/type filters, in one pass over
+-- the already-fetched link (UpdateButton used to fetch
+-- the link and GetItemInfo twice more per slot here).
+-- Quality comes from GetItemInfo via the item link
+-- (container quality is unreliable on some clients).
+local function MatchesSearchAndFilters(link, text, filter, isQuest)
+    local searching = text and text ~= ""
+    local filtering = filter
+        and (filter.quality ~= nil or filter.category ~= nil)
+    if not searching and not filtering then return true end
     if not link then return false end
-    local _, _, quality, _, _, itemType, itemSubType, _, equipLoc =
-        GetItemInfo(link)
-    if filter.quality ~= nil then
-        if quality == nil then return false end
-        if filter.quality >= 4 then
-            if quality < 4 then return false end
-        elseif quality ~= filter.quality then
+    local name, quality, _, _, _, _, nameLower, category =
+        GetCachedItemInfo(link)
+    if searching then
+        if not nameLower then
+            -- Item not loaded yet: search the link's own
+            -- bracketed name, like ItemName does.
+            local linkName = link:match("%[(.-)%]")
+            nameLower = linkName and linkName:lower()
+        end
+        if not nameLower
+            or not nameLower:find(text, 1, true) then
             return false
         end
     end
-    if filter.category ~= nil then
-        local isQuest = false
-        if GetContainerItemQuestInfo then
-            isQuest = GetContainerItemQuestInfo(bag, slot)
+    if filtering then
+        if filter.quality ~= nil then
+            if quality == nil then return false end
+            if filter.quality >= 4 then
+                if quality < 4 then return false end
+            elseif quality ~= filter.quality then
+                return false
+            end
         end
-        local category = ItemCategory(quality or 1, itemType,
-            itemSubType, equipLoc, isQuest)
-        if filter.category == 5 then
-            -- Misc also covers poor quality (category 6)
-            if category ~= 5 and category ~= 6 then return false end
-        elseif category ~= filter.category then
-            return false
+        if filter.category ~= nil then
+            if not name then
+                -- Item not loaded yet: same fallback the
+                -- uncached code had (no type info, so Quest
+                -- if flagged, otherwise Misc).
+                category = isQuest and 4 or 5
+            end
+            -- The cached base category was computed without
+            -- the per-slot quest flag; ItemCategory checks
+            -- quest only after equip/consumable/trade, so
+            -- a quest item in Misc (5) becomes Quest (4)
+            -- and every other category is already final.
+            if category == 5 and isQuest then category = 4 end
+            if filter.category == 5 then
+                -- Misc also covers poor quality (category 6)
+                if category ~= 5 and category ~= 6 then
+                    return false
+                end
+            elseif category ~= filter.category then
+                return false
+            end
         end
     end
     return true
@@ -1152,14 +1418,26 @@ local function CreateEmptySlotArt(button)
     button.emptyEmblem = emblem
 end
 
-local function SetEmptySlotArt(button, isEmpty)
+local function SetEmptySlotArt(button, isEmpty, emblemAlpha)
+    -- Cached: refresh used to Show/Hide both textures and
+    -- rewrite both backdrop colors for every slot, every
+    -- time, changed or not. emblemAlpha distinguishes the
+    -- faint unpurchased bank-bag slots (0.08) from normal
+    -- empty slots (0.20) in the cache key.
+    emblemAlpha = emblemAlpha or 0.20
+    if button.bfEmptyArt == isEmpty
+        and button.bfEmblemAlpha == emblemAlpha then
+        return
+    end
+    button.bfEmptyArt = isEmpty
+    button.bfEmblemAlpha = emblemAlpha
     if button.emptyBg then
         if isEmpty then button.emptyBg:Show()
         else button.emptyBg:Hide() end
     end
     if button.emptyEmblem then
         if isEmpty then
-            button.emptyEmblem:SetAlpha(0.20)
+            button.emptyEmblem:SetAlpha(emblemAlpha)
             button.emptyEmblem:Show()
         else
             button.emptyEmblem:Hide()
@@ -1168,11 +1446,77 @@ local function SetEmptySlotArt(button, isEmpty)
     if isEmpty then
         button:SetBackdropColor(0.09, 0.06, 0.04, 1)
         button:SetBackdropBorderColor(0.34, 0.27, 0.17, 1)
+        button.bfBorderQuality = nil
     else
         button:SetBackdropColor(0.08, 0.08, 0.08, 1)
     end
 end
 
+-- Dim state for search/filter (2), locked (1) or normal
+-- (0), applied only when it changes.
+local function ApplyDimState(button, state)
+    if button.bfDimState == state then return end
+    button.bfDimState = state
+    if state == 2 then
+        button.icon:SetDesaturated(true)
+        button.icon:SetAlpha(0.25)
+        button.count:SetAlpha(0.25)
+    elseif state == 1 then
+        button.icon:SetDesaturated(true)
+        button.icon:SetAlpha(0.5)
+        button.count:SetAlpha(0.5)
+    else
+        button.icon:SetDesaturated(false)
+        button.icon:SetAlpha(1)
+        button.count:SetAlpha(1)
+    end
+end
+
+-- Cooldown spiral for one slot, shared by UpdateButton
+-- and the light BAG_UPDATE_COOLDOWN path. SetCooldown is
+-- only called when the cooldown actually changed, not
+-- on every refresh of every slot.
+local function UpdateButtonCooldown(button, bag, slot, visualOnly)
+    local start, duration, enable = GetContainerItemCooldown(bag, slot)
+    local mode
+    if start and start > 0 and duration > 0 and enable == 1 then
+        if button.bfCooldownStart ~= start
+            or button.bfCooldownDuration ~= duration then
+            button.bfCooldownStart = start
+            button.bfCooldownDuration = duration
+            button.cooldown:SetCooldown(start, duration)
+        end
+        mode = visualOnly and "alpha1" or "show"
+    else
+        -- Cooldown visibility is toggled by alpha in the
+        -- visual-only combat refresh, like the other
+        -- visuals, so nothing structural changes mid-fight.
+        mode = visualOnly and "alpha0" or "hide"
+    end
+    if button.bfCooldownMode ~= mode then
+        button.bfCooldownMode = mode
+        if mode == "show" then
+            button.cooldown:SetAlpha(1)
+            button.cooldown:Show()
+        elseif mode == "alpha1" then
+            button.cooldown:SetAlpha(1)
+            if not button.cooldown:IsShown() then
+                button.cooldown:Show()
+            end
+        elseif mode == "alpha0" then
+            button.cooldown:SetAlpha(0)
+        else
+            button.cooldown:Hide()
+        end
+    end
+end
+
+-- Returns true when the slot is empty (LayoutGrid counts
+-- free slots from this instead of rescanning every link).
+-- Every visual write is cached per button, so refreshing
+-- a grid where one item changed does not rewrite the
+-- texture/count/border/quest/dim/cooldown of all the
+-- unchanged slots around it.
 local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     button.bag = bag
     button.slot = slot
@@ -1181,103 +1525,149 @@ local function UpdateButton(button, bag, slot, text, filter, visualOnly)
     -- bank/mail/trade/auction/guild-bank context is open,
     -- where type2 stays nil so right-click performs the
     -- context action in PreClick instead of equipping/using.
-    -- Refresh() is deferred in combat, so this never runs
-    -- under combat lockdown; the guard is belt and braces.
-    -- The overlay also mirrors bag/slot/link as plain fields
-    -- for its handlers (kept in step below).
+    -- Structural Refresh() is deferred in combat, so the
+    -- attribute writes below never run under combat
+    -- lockdown; the guard is belt and braces. The overlay
+    -- also mirrors bag/slot/link as plain fields for its
+    -- handlers (kept in step below).
     local overlay = button.secureOverlay
     if overlay then
         overlay.bag = bag
         overlay.slot = slot
         if not InCombatLockdown() then
-            overlay:SetAttribute("type2", RightClickType2())
-            overlay:SetAttribute("bag", bag)
-            overlay:SetAttribute("slot", slot)
+            local mode = RightClickType2()
+            if overlay.bfAttrType2 ~= mode then
+                overlay.bfAttrType2 = mode
+                overlay:SetAttribute("type2", mode)
+            end
+            if overlay.bfAttrBag ~= bag
+                or overlay.bfAttrSlot ~= slot then
+                overlay.bfAttrBag = bag
+                overlay.bfAttrSlot = slot
+                overlay:SetAttribute("bag", bag)
+                overlay:SetAttribute("slot", slot)
+            end
         end
     end
 
     local texture, count, locked, quality = GetContainerItemInfo(bag, slot)
     local link = GetContainerItemLink(bag, slot)
+    button.bfLocked = locked
+    button.bfCountValue = count
     if texture then
         SetEmptySlotArt(button, false)
-        button.icon:SetTexture(texture)
-        button.icon:Show()
-        if count and count > 1 then
-            button.count:SetText(count)
-            button.count:Show()
-        else
-            button.count:Hide()
+        if button.bfIconTexture ~= texture then
+            button.bfIconTexture = texture
+            button.icon:SetTexture(texture)
+        end
+        if not button.icon:IsShown() then button.icon:Show() end
+        local countText = count and count > 1 and count or nil
+        if button.bfCountText ~= countText then
+            button.bfCountText = countText
+            if countText then
+                button.count:SetText(countText)
+                button.count:Show()
+            else
+                button.count:Hide()
+            end
         end
 
-        local color = quality and QUALITY_COLORS[quality]
-        if color and quality > 1 then
-            button:SetBackdropBorderColor(color.r, color.g, color.b, 1)
-        else
-            button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
+        local borderQuality = quality or -1
+        if button.bfBorderQuality ~= borderQuality then
+            button.bfBorderQuality = borderQuality
+            local color = quality and QUALITY_COLORS[quality]
+            if color and quality > 1 then
+                button:SetBackdropBorderColor(
+                    color.r, color.g, color.b, 1)
+            else
+                button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
+            end
         end
 
         -- quest item marker
         local isQuest = false
         if GetContainerItemQuestInfo then
             isQuest = GetContainerItemQuestInfo(bag, slot)
+                and true or false
         end
-        if isQuest then
-            button.quest:Show()
-        else
-            button.quest:Hide()
+        button.bfIsQuest = isQuest
+        if button.bfQuestShown ~= isQuest then
+            button.bfQuestShown = isQuest
+            if isQuest then
+                button.quest:Show()
+            else
+                button.quest:Hide()
+            end
         end
 
-        -- cooldown spiral
-        local start, duration, enable = GetContainerItemCooldown(bag, slot)
-        if start and start > 0 and duration > 0 and enable == 1 then
-            button.cooldown:SetCooldown(start, duration)
-            if visualOnly then
-                button.cooldown:SetAlpha(1)
-            else
-                button.cooldown:Show()
-            end
-        elseif visualOnly then
-            -- cooldown visibility is toggled by alpha in the
-            -- visual-only combat refresh, like the other
-            -- visuals, so nothing structural changes mid-fight
-            button.cooldown:SetAlpha(0)
-        else
-            button.cooldown:Hide()
-        end
+        UpdateButtonCooldown(button, bag, slot, visualOnly)
 
         -- search + quality/type filters (AND), then locked state
-        if not MatchesSearch(bag, slot, text)
-            or not MatchesFilters(bag, slot, filter) then
-            button.icon:SetDesaturated(true)
-            button.icon:SetAlpha(0.25)
-            button.count:SetAlpha(0.25)
+        if not MatchesSearchAndFilters(link, text, filter, isQuest) then
+            ApplyDimState(button, 2)
         elseif locked then
-            button.icon:SetDesaturated(true)
-            button.icon:SetAlpha(0.5)
-            button.count:SetAlpha(0.5)
+            ApplyDimState(button, 1)
         else
-            button.icon:SetDesaturated(false)
-            button.icon:SetAlpha(1)
-            button.count:SetAlpha(1)
+            ApplyDimState(button, 0)
         end
     else
         SetEmptySlotArt(button, true)
-        button.icon:Hide()
-        button.count:Hide()
-        button.quest:Hide()
-        if visualOnly then
-            button.cooldown:SetAlpha(0)
-        else
-            button.cooldown:Hide()
-        end
+        button.bfIconTexture = nil
+        button.bfCountText = nil
+        button.bfIsQuest = false
+        button.bfQuestShown = false
+        if button.icon:IsShown() then button.icon:Hide() end
+        if button.count:IsShown() then button.count:Hide() end
+        if button.quest:IsShown() then button.quest:Hide() end
+        UpdateButtonCooldown(button, bag, slot, visualOnly)
     end
 
     button.link = link
     if overlay then
         overlay.link = link
     end
-    if not visualOnly then
+    if not visualOnly and not button:IsShown() then
         button:Show()
+    end
+    return not texture
+end
+
+-- Light paths for changes that cannot move slots around:
+-- search/filter typing and clicks only change dimming,
+-- BAG_UPDATE_COOLDOWN only changes spirals, and a lock
+-- change only changes dimming. None of them needs a
+-- layout, an overlay sync, a footer rewrite or a filter
+-- row re-anchor, which is what they used to trigger.
+local function RefreshDimming(window, store, text, filter,
+        refreshLocked)
+    if not window or not WindowIsOpen(window) then return end
+    for _, button in ipairs(store) do
+        if button.bag and button:IsShown() and button.link then
+            if refreshLocked then
+                local _, _, locked = GetContainerItemInfo(
+                    button.bag, button.slot)
+                button.bfLocked = locked
+            end
+            if not MatchesSearchAndFilters(button.link, text,
+                    filter, button.bfIsQuest) then
+                ApplyDimState(button, 2)
+            elseif button.bfLocked then
+                ApplyDimState(button, 1)
+            else
+                ApplyDimState(button, 0)
+            end
+        end
+    end
+end
+
+local function RefreshCooldowns(window, store)
+    if not window or not WindowIsOpen(window) then return end
+    local visualOnly = InCombatLockdown()
+    for _, button in ipairs(store) do
+        if button.bag and button:IsShown() then
+            UpdateButtonCooldown(button, button.bag,
+                button.slot, visualOnly)
+        end
     end
 end
 
@@ -1319,11 +1709,18 @@ local function ButtonPreClick(self, mouseButton)
         SyncRightClickContexts()
         local overlay = plain.secureOverlay
         if overlay then
-            if plain.bag then
+            if plain.bag and (overlay.bfAttrBag ~= plain.bag
+                    or overlay.bfAttrSlot ~= plain.slot) then
+                overlay.bfAttrBag = plain.bag
+                overlay.bfAttrSlot = plain.slot
                 overlay:SetAttribute("bag", plain.bag)
                 overlay:SetAttribute("slot", plain.slot)
             end
-            overlay:SetAttribute("type2", RightClickType2())
+            local mode = RightClickType2()
+            if overlay.bfAttrType2 ~= mode then
+                overlay.bfAttrType2 = mode
+                overlay:SetAttribute("type2", mode)
+            end
         end
     end
     -- Shift+right-click is stack split (below), never item use
@@ -1443,10 +1840,7 @@ local function ButtonPreClick(self, mouseButton)
         -- fallback for an item GetItemInfo has not cached yet.
         local link = GetContainerItemLink(bag, slot)
             or plain.link
-        local itemName = link and GetItemInfo(link)
-        if not itemName and link then
-            itemName = link:match("%[(.-)%]")
-        end
+        local itemName = ItemName(link)
         -- Stock priority: an open chat edit box wins (the
         -- default bags link into chat first), then the
         -- auction search boxes below.
@@ -1653,6 +2047,12 @@ local function CreateSlotButton(parent, store, index)
     -- frame, whose parent is the window.
     button.bfWindow = parent:GetParent()
         and parent:GetParent():GetParent()
+    if button.bfWindow then
+        -- New FontStrings (count/quest) join the window;
+        -- the cached text-region list must be rebuilt on
+        -- the next hide/show sweep.
+        button.bfWindow.bfTextRegions = nil
+    end
     button:SetWidth(SLOT_SIZE)
     button:SetHeight(SLOT_SIZE)
     button:SetBackdrop({
@@ -1742,7 +2142,8 @@ local function CreateSlotButton(parent, store, index)
     overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     overlay:RegisterForDrag("LeftButton")
     overlay:SetAttribute("type1", nil)
-    overlay:SetAttribute("type2", RightClickType2())
+    overlay.bfAttrType2 = RightClickType2()
+    overlay:SetAttribute("type2", overlay.bfAttrType2)
     -- Modified clicks are handled (or deliberately ignored)
     -- in PreClick, so the secure handler must never also use
     -- the item: modified attributes fall back to type1/type2
@@ -1789,29 +2190,46 @@ local function CreateSlotButton(parent, store, index)
     return button
 end
 
+-- Slot lists are cached by the exact bag-size signature:
+-- the entries only change when a bag is equipped/removed
+-- or a bank slot is bought, so a refresh no longer
+-- allocates a table per slot (or rescans every link to
+-- count free slots -- LayoutGrid counts those from
+-- UpdateButton's return value).
+local slotListCache = {}
 local function CollectSlots(bagIds)
+    local sizes = {}
+    local total = 0
+    for _, bag in ipairs(bagIds) do
+        local size = GetContainerNumSlots(bag) or 0
+        sizes[#sizes + 1] = bag .. ":" .. size
+        total = total + size
+    end
+    local sig = table.concat(sizes, ",")
+    local cached = slotListCache[sig]
+    if cached then return cached, total, sig end
     local slots = {}
-    local total, free = 0, 0
     for _, bag in ipairs(bagIds) do
         local size = GetContainerNumSlots(bag)
         if size and size > 0 then
             for slot = 1, size do
                 slots[#slots + 1] = { bag = bag, slot = slot }
-                total = total + 1
-                if not GetContainerItemLink(bag, slot) then
-                    free = free + 1
-                end
             end
         end
     end
-    return slots, total, free
+    slotListCache[sig] = slots
+    return slots, total, sig
 end
 
 -- Lay out a slot grid inside a window scroll area; returns width,
--- height. Flat grid in bag order. The window height is clamped to
--- the screen and the grid scrolls (mouse wheel / scrollbar) when
--- the content is taller; the scrollbar hides when everything fits.
-local function LayoutGrid(window, store, slots, text,
+-- free slot count. Flat grid in bag order. The window height is
+-- clamped to the screen and the grid scrolls (mouse wheel /
+-- scrollbar) when the content is taller; the scrollbar hides
+-- when everything fits. Geometry (window/scroll size, button
+-- anchors) is only reapplied when the layout signature --
+-- bag sizes, columns, dimensions -- actually changes; a
+-- content-only refresh just updates the slot visuals.
+local function LayoutGrid(window, store, slots, slotsSig, text,
         headerHeight, cols, filter)
     local gridWidth = cols * SLOT_SIZE + (cols - 1) * SLOT_GAP
     local child = window.scrollChild
@@ -1830,79 +2248,170 @@ local function LayoutGrid(window, store, slots, text,
     local width = PADDING * 2 + scrollWidth
     local height = headerHeight + visibleHeight
         + FOOTER_HEIGHT + PADDING
-    window:SetWidth(width)
-    window:SetHeight(height)
-
-    window.bfHeaderHeight = headerHeight
+    local layoutSig = table.concat({
+        slotsSig, cols, headerHeight,
+        math.floor(width * 100 + 0.5),
+        math.floor(height * 100 + 0.5),
+        math.floor(contentHeight * 100 + 0.5),
+        math.floor(visibleHeight * 100 + 0.5),
+        scrolling and 1 or 0,
+    }, ":")
+    local layoutChanged = window.bfLayoutSig ~= layoutSig
+    window.bfLayoutSig = layoutSig
     local scroll = window.scroll
-    scroll:ClearAllPoints()
-    scroll:SetPoint("TOPLEFT", window, "TOPLEFT", PADDING, -headerHeight)
-    scroll:SetWidth(scrollWidth)
-    scroll:SetHeight(visibleHeight)
-    child:SetWidth(gridWidth)
-    child:SetHeight(contentHeight)
-    local scrollBar = _G[scroll:GetName() .. "ScrollBar"]
-    if scrollBar then
-        if scrolling then scrollBar:Show() else scrollBar:Hide() end
-    end
-    local maxScroll = math.max(0, contentHeight - visibleHeight)
-    if scroll:GetVerticalScroll() > maxScroll then
-        scroll:SetVerticalScroll(maxScroll)
+    if layoutChanged then
+        window:SetWidth(width)
+        window:SetHeight(height)
+        window.bfHeaderHeight = headerHeight
+        scroll:ClearAllPoints()
+        scroll:SetPoint("TOPLEFT", window, "TOPLEFT",
+            PADDING, -headerHeight)
+        scroll:SetWidth(scrollWidth)
+        scroll:SetHeight(visibleHeight)
+        child:SetWidth(gridWidth)
+        child:SetHeight(contentHeight)
+        local scrollBar = _G[scroll:GetName() .. "ScrollBar"]
+        if scrollBar then
+            if scrolling then scrollBar:Show()
+            else scrollBar:Hide() end
+        end
+        local maxScroll = math.max(0, contentHeight - visibleHeight)
+        if scroll:GetVerticalScroll() > maxScroll then
+            scroll:SetVerticalScroll(maxScroll)
+        end
+        window.bfButtonMap = {}
     end
 
     -- Place plain slot buttons (pooled; secure overlay
-    -- attributes are set by UpdateButton, refresh never runs
-    -- in combat).
+    -- attributes are set by UpdateButton, structural
+    -- refresh never runs in combat).
+    local free = 0
     for index, entry in ipairs(slots) do
         local button = store[index]
             or CreateSlotButton(child, store, index)
-        local col = (index - 1) % cols
-        local row = math.floor((index - 1) / cols)
-        button:ClearAllPoints()
-        button:SetPoint("TOPLEFT", child, "TOPLEFT",
-            col * (SLOT_SIZE + SLOT_GAP),
-            -row * (SLOT_SIZE + SLOT_GAP))
-        UpdateButton(button, entry.bag, entry.slot, text, filter)
+        if layoutChanged then
+            local col = (index - 1) % cols
+            local row = math.floor((index - 1) / cols)
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", child, "TOPLEFT",
+                col * (SLOT_SIZE + SLOT_GAP),
+                -row * (SLOT_SIZE + SLOT_GAP))
+            window.bfButtonMap[entry.bag .. ":" .. entry.slot] =
+                button
+        end
+        if UpdateButton(button, entry.bag, entry.slot,
+                text, filter) then
+            free = free + 1
+        end
     end
     for i = #slots + 1, #store do
-        store[i]:Hide()
+        if store[i]:IsShown() then store[i]:Hide() end
     end
     -- Seat the secure overlays over the plain slots (and
     -- switch off pooled extras). Layout only runs out of
-    -- combat, so position/mouse sync is allowed here.
+    -- combat, so position/mouse sync is allowed here;
+    -- the sync signature skips it when nothing moved.
     SyncSecureOverlays(window)
-    return width, height
+    return width, free
+end
+
+local BAG_IDS = { 0, 1, 2, 3, 4 }
+
+local function UpdateBagsFooter()
+    if not frame or not footerText
+        or frame.bfFreeSlots == nil then return end
+    local money = GetMoney()
+    local moneyText
+    if GetCoinTextureString then
+        moneyText = GetCoinTextureString(money)
+    else
+        moneyText = tostring(money)
+    end
+    local text = moneyText .. "   "
+        .. "|TInterface\\AddOns\\BagForever\\media\\slots:14:14|t "
+        .. "|cffaaaaaa" .. frame.bfFreeSlots .. "/"
+        .. frame.bfTotalSlots .. " free slots|r"
+    if frame.bfFooterText ~= text then
+        frame.bfFooterText = text
+        footerText:SetText(text)
+    end
 end
 
 local function Refresh()
+    if not frame then
+        bagsDirty = true
+        return
+    end
+    if GetDB().useDefault then
+        -- Default-bags mode: the hidden BagForever window
+        -- is never redrawn; switching back refreshes.
+        bagsDirty = true
+        return
+    end
     if InCombatLockdown() then
         -- Structural refresh (layout, overlay attributes and
         -- positions) cannot be applied in combat and is deferred;
         -- only safe visuals (icon, count, border, cooldown, dim)
         -- update now, so looting/cooldowns still show correctly.
+        -- Closed in combat: no visual work at all, just the
+        -- dirty/pending flags for combat end / next open.
         pendingRefresh = true
-        if frame and bagsOpen and frame:IsShown() then
+        bagsDirty = true
+        if bagsOpen and frame:IsShown()
+            and not visuallyHidden[frame] then
+            local hoverLink = hoveredButton
+                and hoveredButton.link
+            local hoverCount = hoveredButton
+                and hoveredButton.bfCountValue
             for _, button in ipairs(buttons) do
                 if button.bag and button:IsShown() then
                     UpdateButton(button, button.bag, button.slot,
                         searchText, bagsFilter, true)
                 end
             end
-        end
-        UpdateHoverCursor()
-        if hoveredButton and hoveredButton.bfWindow == frame
-            and GameTooltip:IsShown()
-            and GameTooltip:GetOwner() == hoveredButton then
-            ButtonOnEnter(hoveredButton)
+            UpdateHoverCursor()
+            -- Re-enter the hovered slot only if its item
+            -- actually changed under the cursor (sold,
+            -- looted); otherwise its tooltip is already
+            -- correct and rebuilding it is wasted work.
+            if hoveredButton and hoveredButton.bfWindow == frame
+                and (hoveredButton.link ~= hoverLink
+                    or hoveredButton.bfCountValue ~= hoverCount)
+                and GameTooltip:IsShown()
+                and GameTooltip:GetOwner() == hoveredButton then
+                compareShownKey = nil
+                ButtonOnEnter(hoveredButton)
+            end
         end
         return
     end
-    if not frame then return end
-    -- Lay out even while closed out of combat (hidden frame in
-    -- default mode, alpha 0 in combat-open mode), so the grid
-    -- and secure attributes are current when it opens.
-
-    local slots, total, free = CollectSlots({ 0, 1, 2, 3, 4 })
+    local slots, total, slotsSig = CollectSlots(BAG_IDS)
+    if not bagsOpen and #buttons > 0
+        and slotsSig == frame.bfSlotsSig then
+        -- Guard hidden: content changes while closed only
+        -- set bagsDirty; the grid is redrawn on next open
+        -- instead of on every loot/mail/bank event. The
+        -- one exception is a bag-size change (equip/remove
+        -- a bag while closed): that shifts every slot's
+        -- bag/slot mapping, so it falls through and
+        -- re-lays-out once, keeping the secure overlays'
+        -- attributes correct for a later combat open.
+        return
+    end
+    if bagsOpen and not bagsDirty and #buttons > 0
+        and slotsSig == frame.bfSlotsSig then
+        -- Already current: duplicate open calls (OnShow +
+        -- Toggle + merchant/bank handlers for one action)
+        -- only re-check the light visuals.
+        RefreshDimming(frame, buttons, searchText, bagsFilter,
+            true)
+        RefreshCooldowns(frame, buttons)
+        UpdateBagsFooter()
+        return
+    end
+    local hoverLink = hoveredButton and hoveredButton.link
+    local hoverCount = hoveredButton
+        and hoveredButton.bfCountValue
     local cols
     if total <= 40 then
         cols = 8
@@ -1911,32 +2420,30 @@ local function Refresh()
     else
         cols = 12
     end
-    local width = LayoutGrid(frame, buttons, slots,
-        searchText, HEADER_HEIGHT, cols, bagsFilter)
-    searchBox:SetWidth(width - PADDING * 2 - 24)
-    LayoutFilterButtons(bagsFilter, width)
-
-    local money = GetMoney()
-    local moneyText
-    if GetCoinTextureString then
-        moneyText = GetCoinTextureString(money)
-    else
-        moneyText = tostring(money)
+    local width, free = LayoutGrid(frame, buttons, slots,
+        slotsSig, searchText, HEADER_HEIGHT, cols, bagsFilter)
+    frame.bfSlotsSig = slotsSig
+    frame.bfFreeSlots = free
+    frame.bfTotalSlots = total
+    local searchWidth = width - PADDING * 2 - 24
+    if searchBox:GetWidth() ~= searchWidth then
+        searchBox:SetWidth(searchWidth)
     end
-    footerText:SetText(moneyText .. "   "
-        .. "|TInterface\\AddOns\\BagForever\\media\\slots:14:14|t "
-        .. "|cffaaaaaa" .. free .. "/" .. total .. " free slots|r")
+    LayoutFilterButtons(bagsFilter, width)
+    UpdateBagsFooter()
+    bagsDirty = false
+    pendingRefresh = false
 
     -- Window may have resized; keep the closed state
     -- matched to the new rect.
     if not bagsOpen then SyncBagsWindow() end
     UpdateHoverCursor()
-    -- The hovered slot may have changed under the cursor
-    -- (sold, looted): refresh its tooltip/compare
-    -- instead of leaving the old item on screen.
     if hoveredButton and hoveredButton.bfWindow == frame
+        and (hoveredButton.link ~= hoverLink
+            or hoveredButton.bfCountValue ~= hoverCount)
         and WindowIsOpen(frame) and GameTooltip:IsShown()
         and GameTooltip:GetOwner() == hoveredButton then
+        compareShownKey = nil
         ButtonOnEnter(hoveredButton)
     end
 end
@@ -1944,12 +2451,16 @@ end
 -- Bank container (-1) plus the bank bags the player has purchased
 -- (bag ids 5-11). Unequipped purchased slots contribute no item
 -- slots; they show as empty bag slots in the bank bag row instead.
+local bankBagIdsCache = {}
 local function BankBagIds()
-    local ids = { -1 }
     local purchased = GetNumBankSlots() or 0
+    local ids = bankBagIdsCache[purchased]
+    if ids then return ids end
+    ids = { -1 }
     for i = 1, purchased do
         ids[#ids + 1] = 4 + i
     end
+    bankBagIdsCache[purchased] = ids
     return ids
 end
 
@@ -1968,38 +2479,53 @@ local function UpdateBankBagButtons()
         -- up instead of the bags).
         local invSlot = BankButtonIDToInvSlotID(4 + i, 1)
         button.invSlot = invSlot
+        -- Cached per button: the bag row only changes when
+        -- a bank bag is equipped/removed or a slot bought.
+        local texture, quality
         if i <= purchased then
-            local texture = GetInventoryItemTexture("player", invSlot)
-            if texture then
-                SetEmptySlotArt(button, false)
-                button.icon:SetTexture(texture)
-                button.icon:Show()
-                button.icon:SetDesaturated(false)
-                button.icon:SetAlpha(1)
-                local quality = GetInventoryItemQuality("player", invSlot)
-                local color = quality and QUALITY_COLORS[quality]
-                if color and quality > 1 then
-                    button:SetBackdropBorderColor(color.r, color.g, color.b, 1)
+            texture = GetInventoryItemTexture("player", invSlot)
+            quality = texture
+                and GetInventoryItemQuality("player", invSlot)
+        end
+        local state = (i <= purchased and "bought" or "locked")
+            .. ":" .. tostring(texture)
+            .. ":" .. tostring(quality)
+        if button.bfBankBagState ~= state then
+            button.bfBankBagState = state
+            if i <= purchased then
+                if texture then
+                    SetEmptySlotArt(button, false)
+                    button.icon:SetTexture(texture)
+                    button.icon:Show()
+                    button.icon:SetDesaturated(false)
+                    button.icon:SetAlpha(1)
+                    local color = quality
+                        and QUALITY_COLORS[quality]
+                    if color and quality > 1 then
+                        button:SetBackdropBorderColor(
+                            color.r, color.g, color.b, 1)
+                    else
+                        button:SetBackdropBorderColor(
+                            0.35, 0.35, 0.35, 1)
+                    end
                 else
-                    button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
+                    SetEmptySlotArt(button, true)
+                    button.icon:Hide()
+                    button:SetBackdropBorderColor(
+                        0.34, 0.27, 0.17, 1)
                 end
+                button:Enable()
             else
-                SetEmptySlotArt(button, true)
+                SetEmptySlotArt(button, true, 0.08)
                 button.icon:Hide()
+                button:SetBackdropBorderColor(0.15, 0.15, 0.15, 1)
+                button:Disable()
             end
-            button:Enable()
-        else
-            SetEmptySlotArt(button, true)
-            if button.emptyEmblem then
-                button.emptyEmblem:SetAlpha(0.08)
-            end
-            button.icon:Hide()
-            button:SetBackdropBorderColor(0.15, 0.15, 0.15, 1)
-            button:Disable()
         end
     end
+    local buyState
     if full then
-        buySlotButton:Hide()
+        buyState = "full"
     else
         local cost = GetBankSlotCost(purchased) or 0
         local costText
@@ -2008,50 +2534,118 @@ local function UpdateBankBagButtons()
         else
             costText = tostring(cost)
         end
-        buySlotButton:SetText("Buy slot: " .. costText)
-        buySlotButton:Show()
+        buyState = "Buy slot: " .. costText
+    end
+    if buySlotButton.bfBuyState ~= buyState then
+        buySlotButton.bfBuyState = buyState
+        if full then
+            buySlotButton:Hide()
+        else
+            buySlotButton:SetText(buyState)
+            buySlotButton:Show()
+        end
     end
 end
 
 local function RefreshBank()
+    if not bankFrame then
+        bankDirty = true
+        return
+    end
     if InCombatLockdown() then
         pendingBankRefresh = true
-        if bankFrame and bankFrame:IsShown()
+        bankDirty = true
+        if bankFrame:IsShown()
             and not visuallyHidden[bankFrame] then
+            local hoverLink = hoveredButton
+                and hoveredButton.link
+            local hoverCount = hoveredButton
+                and hoveredButton.bfCountValue
             for _, button in ipairs(bankButtons) do
                 if button.bag and button:IsShown() then
                     UpdateButton(button, button.bag, button.slot,
                         bankSearchText, bankFilter, true)
                 end
             end
-        end
-        UpdateHoverCursor()
-        if hoveredButton and hoveredButton.bfWindow == bankFrame
-            and GameTooltip:IsShown()
-            and GameTooltip:GetOwner() == hoveredButton then
-            ButtonOnEnter(hoveredButton)
+            UpdateHoverCursor()
+            if hoveredButton
+                and hoveredButton.bfWindow == bankFrame
+                and (hoveredButton.link ~= hoverLink
+                    or hoveredButton.bfCountValue ~= hoverCount)
+                and GameTooltip:IsShown()
+                and GameTooltip:GetOwner() == hoveredButton then
+                compareShownKey = nil
+                ButtonOnEnter(hoveredButton)
+            end
         end
         return
     end
-    if not bankFrame or not bankFrame:IsShown()
+    -- Guard hidden: a closed bank window is never redrawn;
+    -- bankDirty makes the next open redraw it.
+    if not bankFrame:IsShown()
         or visuallyHidden[bankFrame] then return end
 
-    local slots, total, free = CollectSlots(BankBagIds())
+    local slots, total, slotsSig = CollectSlots(BankBagIds())
+    if not bankDirty and #bankButtons > 0
+        and slotsSig == bankFrame.bfSlotsSig then
+        -- Duplicate open calls (OnShow + BANKFRAME_OPENED
+        -- handler) only re-check the light visuals.
+        RefreshDimming(bankFrame, bankButtons, bankSearchText,
+            bankFilter, true)
+        RefreshCooldowns(bankFrame, bankButtons)
+        UpdateBankBagButtons()
+        return
+    end
+    local hoverLink = hoveredButton and hoveredButton.link
+    local hoverCount = hoveredButton
+        and hoveredButton.bfCountValue
     local cols = total <= 40 and 8 or 12
-    local width = LayoutGrid(bankFrame, bankButtons, slots,
-        bankSearchText, BANK_HEADER_HEIGHT, cols, bankFilter)
-    bankSearchBox:SetWidth(width - PADDING * 2 - 24)
+    local width, free = LayoutGrid(bankFrame, bankButtons, slots,
+        slotsSig, bankSearchText, BANK_HEADER_HEIGHT, cols,
+        bankFilter)
+    bankFrame.bfSlotsSig = slotsSig
+    local searchWidth = width - PADDING * 2 - 24
+    if bankSearchBox:GetWidth() ~= searchWidth then
+        bankSearchBox:SetWidth(searchWidth)
+    end
     LayoutFilterButtons(bankFilter, width)
 
-    bankFooterText:SetText(
-        "|TInterface\\AddOns\\BagForever\\media\\slots:14:14|t "
-        .. "|cffaaaaaa" .. free .. "/" .. total .. " free slots|r")
+    local footer = "|TInterface\\AddOns\\BagForever\\media\\slots:14:14|t "
+        .. "|cffaaaaaa" .. free .. "/" .. total .. " free slots|r"
+    if bankFrame.bfFooterText ~= footer then
+        bankFrame.bfFooterText = footer
+        bankFooterText:SetText(footer)
+    end
     UpdateBankBagButtons()
+    bankDirty = false
+    pendingBankRefresh = false
     UpdateHoverCursor()
     if hoveredButton and hoveredButton.bfWindow == bankFrame
+        and (hoveredButton.link ~= hoverLink
+            or hoveredButton.bfCountValue ~= hoverCount)
         and WindowIsOpen(bankFrame) and GameTooltip:IsShown()
         and GameTooltip:GetOwner() == hoveredButton then
+        compareShownKey = nil
         ButtonOnEnter(hoveredButton)
+    end
+end
+
+-- ITEM_LOCK_CHANGED for one slot: update just that slot
+-- (found through the layout's bag:slot map), or coalesce
+-- a dimming pass when the event does not name a slot in
+-- this window. Closed windows do nothing; the next open
+-- re-reads locked state.
+local function HandleLockChanged(window, store, bag, slot,
+        text, filter)
+    if not WindowIsOpen(window) then return end
+    local button = bag and slot and window.bfButtonMap
+        and window.bfButtonMap[bag .. ":" .. slot]
+    if button then
+        UpdateButton(button, bag, slot, text, filter, true)
+        UpdateHoverCursor()
+    else
+        scheduledLockDim = true
+        ScheduleDisplayWork()
     end
 end
 
@@ -2176,8 +2770,18 @@ local function CreateSearchBox(parent, onChanged)
     end)
     RegisterMouseControl(parent, clear)
     box:SetScript("OnTextChanged", function(self)
-        if self:GetText() == "" then clear:Hide() else clear:Show() end
-        onChanged(self:GetText():lower())
+        local text = self:GetText()
+        if text == "" then
+            if clear:IsShown() then clear:Hide() end
+        elseif not clear:IsShown() then
+            clear:Show()
+        end
+        -- Same text (programmatic SetText, clear button,
+        -- Esc on an already-empty box) changes no dimming.
+        local lower = text:lower()
+        if box.bfLastText == lower then return end
+        box.bfLastText = lower
+        onChanged(lower)
     end)
     box:SetScript("OnEscapePressed", function(self)
         self:SetText("")
@@ -2232,22 +2836,34 @@ local function UpdateFilterButtons(filter)
     if not filter.buttons then return end
     for _, group in ipairs({ "quality", "category" }) do
         for _, button in ipairs(filter.buttons[group]) do
-            if filter[group] == button.filterValue then
-                button:SetBackdropBorderColor(1, 0.82, 0, 1)
-                button:SetBackdropColor(0.25, 0.2, 0.05, 1)
-                if button.iconTex then button.iconTex:SetAlpha(1) end
-            else
-                button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
-                button:SetBackdropColor(0.08, 0.08, 0.08, 1)
-                if button.iconTex then button.iconTex:SetAlpha(0.45) end
+            local selected = filter[group] == button.filterValue
+            if button.bfFilterSelected ~= selected then
+                button.bfFilterSelected = selected
+                if selected then
+                    button:SetBackdropBorderColor(1, 0.82, 0, 1)
+                    button:SetBackdropColor(0.25, 0.2, 0.05, 1)
+                    if button.iconTex then
+                        button.iconTex:SetAlpha(1)
+                    end
+                else
+                    button:SetBackdropBorderColor(
+                        0.35, 0.35, 0.35, 1)
+                    button:SetBackdropColor(0.08, 0.08, 0.08, 1)
+                    if button.iconTex then
+                        button.iconTex:SetAlpha(0.45)
+                    end
+                end
             end
         end
     end
 end
 
--- Stretch the filter rows to the window width (called from Refresh).
+-- Stretch the filter rows to the window width (called from
+-- Refresh; skipped while the width is unchanged).
 LayoutFilterButtons = function(filter, width)
     if not filter.buttons then return end
+    if filter.bfLayoutWidth == width then return end
+    filter.bfLayoutWidth = width
     local buttonWidth = (width - PADDING * 2 - 5 * 4) / 6
     for _, group in ipairs({ "quality", "category" }) do
         for i, button in ipairs(filter.buttons[group]) do
@@ -2349,6 +2965,9 @@ local function StartWindowDrag(window, save)
     if not WindowIsOpen(window) then return end
     if dragDirectWindow == window then return end
     dragDirectWindow, dragDirectSave = window, save
+    -- The loader OnUpdate (lost mouse-up watchdog) only
+    -- runs while a drag is actually in progress.
+    ScheduleDisplayWork()
     window:StartMoving()
 end
 
@@ -2361,6 +2980,7 @@ local function StopWindowDrag(window, save)
         overlaysStale[window] = true
     end
     SyncSecureOverlays(window)
+    ScheduleDisplayWork()
 end
 
 -- Plain drag handle over the title bar. It is a registered
@@ -2639,7 +3259,7 @@ local function CreateMainFrame()
         if searchBox then searchBox:ClearFocus() end
         if visuallyHidden[frame] then RestoreVisual(frame) end
         if CombatOpenEnabled() and not GetDB().useDefault then
-            bagsNeedsReshow = true
+            SetBagsNeedsReshow(true)
         end
         SyncSecureOverlays(frame)
     end)
@@ -2656,9 +3276,13 @@ local function CreateMainFrame()
 
     searchBox = CreateSearchBox(frame, function(text)
         searchText = text
-        Refresh()
+        -- Typing only re-dims slots; it never re-lays-out
+        -- the grid or re-seats secure overlays per keystroke.
+        RefreshDimming(frame, buttons, searchText, bagsFilter)
     end)
-    CreateFilterButtons(frame, bagsFilter, Refresh)
+    CreateFilterButtons(frame, bagsFilter, function()
+        RefreshDimming(frame, buttons, searchText, bagsFilter)
+    end)
 
     footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     footerText:SetPoint("BOTTOMLEFT", PADDING + 4, 14)
@@ -2670,11 +3294,38 @@ local function CreateMainFrame()
     frame:RegisterEvent("PLAYER_MONEY")
     frame:RegisterEvent("MERCHANT_SHOW")
     frame:RegisterEvent("MERCHANT_CLOSED")
-    frame:SetScript("OnEvent", function(_, event)
-        if event == "MERCHANT_SHOW" and not GetDB().useDefault then
-            ShowWindow(frame)
+    frame:SetScript("OnEvent", function(_, event, bagID, slotID)
+        -- Every event here used to run a full Refresh(),
+        -- closed or not, once per event in a burst. Now:
+        -- content events mark dirty and coalesce into one
+        -- next-frame refresh, cooldown/lock/money take
+        -- light paths, and events for other containers
+        -- (bank bags) are ignored by this window.
+        if event == "MERCHANT_SHOW" then
+            if not GetDB().useDefault then
+                ShowWindow(frame)
+                Refresh()
+            end
+        elseif event == "MERCHANT_CLOSED" then
+            -- Context/cursor settle in the loader handler;
+            -- the grid itself did not change.
+        elseif event == "PLAYER_MONEY" then
+            scheduledMoney = true
+            ScheduleDisplayWork()
+        elseif event == "BAG_UPDATE_COOLDOWN" then
+            scheduledCooldowns = true
+            ScheduleDisplayWork()
+        elseif event == "ITEM_LOCK_CHANGED" then
+            if bagID == nil or (bagID >= 0 and bagID <= 4) then
+                HandleLockChanged(frame, buttons, bagID, slotID,
+                    searchText, bagsFilter)
+            end
+        elseif event == "BAG_UPDATE" then
+            if bagID == nil or (bagID >= 0 and bagID <= 4) then
+                bagsCountCache = nil
+                ScheduleRefresh()
+            end
         end
-        Refresh()
     end)
 
     RestorePosition()
@@ -2835,9 +3486,13 @@ local function CreateBankFrame()
 
     bankSearchBox = CreateSearchBox(bankFrame, function(text)
         bankSearchText = text
-        RefreshBank()
+        RefreshDimming(bankFrame, bankButtons, bankSearchText,
+            bankFilter)
     end)
-    CreateFilterButtons(bankFrame, bankFilter, RefreshBank)
+    CreateFilterButtons(bankFrame, bankFilter, function()
+        RefreshDimming(bankFrame, bankButtons, bankSearchText,
+            bankFilter)
+    end)
 
     for i = 1, 7 do
         CreateBankBagButton(i)
@@ -2873,9 +3528,11 @@ local function CreateBankFrame()
     bankFrame:RegisterEvent("BAG_UPDATE")
     bankFrame:RegisterEvent("BAG_UPDATE_COOLDOWN")
     bankFrame:RegisterEvent("ITEM_LOCK_CHANGED")
-    bankFrame:SetScript("OnEvent", function(_, event)
+    bankFrame:SetScript("OnEvent", function(_, event, bagID, slotID)
         if event == "BANKFRAME_OPENED" then
             bankOpen = true
+            bankLiveCountCache = nil
+            bankDirty = true
             UpdateBankCache()
             if not GetDB().useDefault then
                 if SuppressDefaultBank then SuppressDefaultBank() end
@@ -2884,11 +3541,16 @@ local function CreateBankFrame()
                     ShowWindow(frame)
                 end
                 ShowWindow(bankFrame)
+                -- OnShow already refreshed; these are the
+                -- dirty-skip light path when it did, and the
+                -- real refresh when the windows were already
+                -- shown (combat-open alpha / already open).
                 Refresh()
                 RefreshBank()
             end
         elseif event == "BANKFRAME_CLOSED" then
             bankOpen = false
+            bankLiveCountCache = nil
             bankClosingFromEvent = true
             HideWindow(bankFrame)
             bankClosingFromEvent = false
@@ -2896,9 +3558,33 @@ local function CreateBankFrame()
                 bagsOpenedForBank = false
                 HideWindow(frame)
             end
+        elseif event == "BAG_UPDATE_COOLDOWN" then
+            scheduledCooldowns = true
+            ScheduleDisplayWork()
+        elseif event == "ITEM_LOCK_CHANGED" then
+            if bagID == nil or bagID == -1
+                or (bagID >= 5 and bagID <= 11) then
+                HandleLockChanged(bankFrame, bankButtons, bagID,
+                    slotID, bankSearchText, bankFilter)
+            end
+        elseif event == "BAG_UPDATE" then
+            -- Only bank containers can change the bank grid
+            -- or its saved count cache; bag 0-4 updates
+            -- (loot, deposits' bag side) used to rescan the
+            -- whole bank and redraw it here too.
+            if bagID == nil or bagID == -1
+                or (bagID >= 5 and bagID <= 11) then
+                bankLiveCountCache = nil
+                if bankOpen then ScheduleBankCache() end
+                ScheduleBankRefresh()
+            end
         else
-            if bankOpen then UpdateBankCache() end
-            RefreshBank()
+            -- PLAYERBANKSLOTS_CHANGED /
+            -- PLAYERBANKBAGSLOTS_CHANGED: bank contents or
+            -- purchased slots changed.
+            bankLiveCountCache = nil
+            if bankOpen then ScheduleBankCache() end
+            ScheduleBankRefresh()
         end
     end)
 
@@ -2922,23 +3608,31 @@ local function InstallHooks()
     -- (BankFrame_OnHide calls CloseBankFrame, and BankFrame_OnEvent
     -- closes the bank if the frame is not shown), so instead move it
     -- off-screen and make it transparent while BagForever is in use.
+    -- Both are called from BANKFRAME_OPENED and the
+    -- BankFrame OnShow hook for the same opening; the
+    -- state flag makes the second call a no-op.
+    local defaultBankSuppressed
     SuppressDefaultBank = function()
-        if not BankFrame then return end
+        if not BankFrame or defaultBankSuppressed then return end
         if InCombatLockdown() then
-            DeferOrRun(SuppressDefaultBank)
+            DeferOrRun(SuppressDefaultBank, "suppressBank")
             return
         end
+        defaultBankSuppressed = true
         BankFrame:SetAlpha(0)
         BankFrame:EnableMouse(false)
         BankFrame:ClearAllPoints()
         BankFrame:SetPoint("TOPLEFT", UIParent, "BOTTOMRIGHT", 100, -100)
     end
     RestoreDefaultBank = function()
-        if not BankFrame then return end
-        if InCombatLockdown() then
-            DeferOrRun(RestoreDefaultBank)
+        if not BankFrame or defaultBankSuppressed == false then
             return
         end
+        if InCombatLockdown() then
+            DeferOrRun(RestoreDefaultBank, "restoreBank")
+            return
+        end
+        defaultBankSuppressed = false
         BankFrame:SetAlpha(1)
         BankFrame:EnableMouse(true)
         BankFrame:ClearAllPoints()
@@ -2983,7 +3677,7 @@ local function InstallHooks()
         -- during combat can trip the protected-action error;
         -- they are not open while BagForever is in use anyway.
         if InCombatLockdown() then
-            DeferOrRun(origCloseAllBags)
+            DeferOrRun(origCloseAllBags, "closeAllBags")
         else
             origCloseAllBags()
         end
@@ -2991,25 +3685,93 @@ local function InstallHooks()
 end
 
 local loader = CreateFrame("Frame")
--- Combat-open mode only: restore the always-shown Bags frame
--- after an external hide, once out of combat (when grid and
--- overlays fully re-sync). Default mode never reshows. Also
--- finish a window drag whose mouse-up was lost (window
--- closed mid-drag) so it cannot stick to the cursor.
-loader:SetScript("OnUpdate", function()
+-- The only OnUpdate in the addon, and it is not always
+-- on: UpdateLoaderWatch installs it only while a drag,
+-- a combat-open reshow or scheduled display work is
+-- pending, and removes it when nothing is. Scheduled
+-- work is the coalescing point for event bursts -- a
+-- dozen BAG_UPDATEs in one frame become one refresh on
+-- the next frame -- and it is display only: it redraws
+-- slots, spirals, dimming and the footer, and never
+-- picks up, uses, sells or moves an item.
+local function LoaderOnUpdate()
     if dragDirectWindow
         and not IsMouseButtonDown("LeftButton") then
         StopWindowDrag(dragDirectWindow, dragDirectSave)
     end
-    if bagsNeedsReshow and frame and not bagsFrameHidden
-        and CombatOpenEnabled() and not GetDB().useDefault
-        and not InCombatLockdown() and not frame:IsShown() then
-        bagsNeedsReshow = false
-        frame:Show()
-        SyncBagsWindow()
+    -- Combat-open mode only: restore the always-shown Bags
+    -- frame after an external hide, once out of combat
+    -- (when grid and overlays fully re-sync). Default mode
+    -- never reshows.
+    if bagsNeedsReshow and frame then
+        if bagsFrameHidden or not CombatOpenEnabled()
+            or GetDB().useDefault or frame:IsShown() then
+            -- Stale request (mode changed, frame already
+            -- back): drop it so the watcher can switch off.
+            SetBagsNeedsReshow(false)
+        elseif not InCombatLockdown() then
+            SetBagsNeedsReshow(false)
+            frame:Show()
+            SyncBagsWindow()
+            Refresh()
+        end
+    end
+    if scheduledBankCache then
+        scheduledBankCache = false
+        UpdateBankCache()
+    end
+    local bagsRefreshed, bankRefreshed = false, false
+    if scheduledRefresh then
+        scheduledRefresh = false
+        bagsRefreshed = bagsOpen
         Refresh()
     end
-end)
+    if scheduledBankRefresh then
+        scheduledBankRefresh = false
+        bankRefreshed = bankFrame and bankFrame:IsShown()
+        RefreshBank()
+    end
+    if scheduledCooldowns then
+        scheduledCooldowns = false
+        if not bagsRefreshed then
+            RefreshCooldowns(frame, buttons)
+        end
+        if not bankRefreshed then
+            RefreshCooldowns(bankFrame, bankButtons)
+        end
+    end
+    if scheduledMoney then
+        scheduledMoney = false
+        if not bagsRefreshed and bagsOpen then
+            UpdateBagsFooter()
+        end
+    end
+    if scheduledLockDim then
+        scheduledLockDim = false
+        if not bagsRefreshed then
+            RefreshDimming(frame, buttons, searchText,
+                bagsFilter, true)
+        end
+        if not bankRefreshed then
+            RefreshDimming(bankFrame, bankButtons,
+                bankSearchText, bankFilter, true)
+        end
+    end
+    UpdateLoaderWatch()
+end
+UpdateLoaderWatch = function()
+    if dragDirectWindow or bagsNeedsReshow
+        or scheduledRefresh or scheduledBankRefresh
+        or scheduledBankCache or scheduledCooldowns
+        or scheduledMoney or scheduledLockDim then
+        if not loader:GetScript("OnUpdate") then
+            loader:SetScript("OnUpdate", LoaderOnUpdate)
+        end
+    else
+        loader:SetScript("OnUpdate", nil)
+    end
+end
+UpdateLoaderWatch()
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("PLAYER_REGEN_ENABLED")
 loader:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -3032,6 +3794,12 @@ loader:RegisterEvent("GUILDBANKFRAME_CLOSED")
 loader:RegisterEvent("MODIFIER_STATE_CHANGED")
 loader:SetScript("OnEvent", function(_, event, ...)
     if event == "MODIFIER_STATE_CHANGED" then
+        -- Fires for every modifier press/release all
+        -- session; with no slot hovered there is no cursor
+        -- or compare tooltip to update.
+        if not hoveredButton and not cursorSetByUs then
+            return
+        end
         UpdateHoverCursor()
         if hoveredButton and SlotWindowIsOpen(hoveredButton) then
             ShowCompareTooltips(hoveredButton)
@@ -3101,9 +3869,14 @@ loader:SetScript("OnEvent", function(_, event, ...)
         -- runs when combat ends if a window is open.
         if searchBox then searchBox:ClearFocus() end
         if bankSearchBox then bankSearchBox:ClearFocus() end
-        if frame and bagsOpen then pendingRefresh = true end
-        if bankFrame and bankFrame:IsShown() then
+        if frame and bagsOpen then
+            pendingRefresh = true
+            bagsDirty = true
+        end
+        if bankFrame and bankFrame:IsShown()
+            and not visuallyHidden[bankFrame] then
             pendingBankRefresh = true
+            bankDirty = true
         end
         return
     end
@@ -3111,8 +3884,8 @@ loader:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_REGEN_ENABLED" then
         local actions = deferredActions
         deferredActions = {}
-        for _, action in ipairs(actions) do
-            action()
+        for _, entry in ipairs(actions) do
+            entry.action()
         end
         -- Context windows cannot stay open through combat;
         -- settle type2 from the frames now that SetAttribute
@@ -3186,6 +3959,8 @@ SlashCmdList["BAGFOREVER"] = function(msg)
     elseif msg == "default" then
         local db = GetDB()
         db.useDefault = not db.useDefault
+        bagsDirty = true
+        bankDirty = true
         if db.useDefault then
             Print("Default game bags enabled. /bagforever default to switch back.")
             SetBagsEscEnabled(false)
@@ -3198,7 +3973,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             DeferOrRun(function()
                 if GetDB().useDefault then
                     bagsFrameHidden = true
-                    bagsNeedsReshow = false
+                    SetBagsNeedsReshow(false)
                     pendingShow[frame] = nil
                     if visuallyHidden[frame] then
                         RestoreVisual(frame)
@@ -3206,7 +3981,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
                     bagsIntentionalHide = true
                     frame:Hide()
                 end
-            end)
+            end, "defaultBagsHide")
             if bankOpen then
                 bankClosingFromEvent = true
                 HideWindow(bankFrame)
@@ -3219,7 +3994,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
             -- Sync to the current mode: combat-open restores the
             -- always-shown closed state, default stays really
             -- hidden until opened. Deferred in combat.
-            DeferOrRun(ApplyCombatOpenMode)
+            DeferOrRun(ApplyCombatOpenMode, "combatOpenMode")
             if bankOpen then
                 if SuppressDefaultBank then SuppressDefaultBank() end
                 ShowWindow(frame)
@@ -3313,7 +4088,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
         if InCombatLockdown() then
             Print("Applies when combat ends.")
         end
-        DeferOrRun(ApplyCombatOpenMode)
+        DeferOrRun(ApplyCombatOpenMode, "combatOpenMode")
     elseif msg == "version" then
         Print("version " .. VERSION .. " - " .. REPO_URL)
     elseif msg == "help" then
