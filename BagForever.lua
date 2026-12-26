@@ -1,4 +1,4 @@
--- BagForever 1.5.21: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.22: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,13 +36,18 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.21"
+local VERSION = "1.5.22"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
 local SLOT_GAP = 4
 local PADDING = 12
-local HEADER_HEIGHT = 108  -- filter rows on top + title + search box
+local HEADER_HEIGHT = 108  -- Bank: filter rows + title + search
+-- Bags: the quality/type category filters live inside
+-- the Organization (Bag Settings) menu instead of on
+-- top of the window, so its header is just title +
+-- search and the grid starts higher.
+local BAGS_HEADER_HEIGHT = 68
 local FOOTER_HEIGHT = 30   -- gold / free slots / junk button
 
 local frame
@@ -2988,7 +2993,7 @@ local function Refresh()
         cols = 12
     end
     local width, free = LayoutGrid(frame, buttons, slots,
-        slotsSig, searchText, HEADER_HEIGHT, cols, bagsFilter,
+        slotsSig, searchText, BAGS_HEADER_HEIGHT, cols, bagsFilter,
         separateBags)
     frame.bfSlotsSig = slotsSig
     frame.bfFreeSlots = free
@@ -2997,7 +3002,6 @@ local function Refresh()
     if searchBox:GetWidth() ~= searchWidth then
         searchBox:SetWidth(searchWidth)
     end
-    LayoutFilterButtons(bagsFilter, width)
     UpdateBagsFooter()
     bagsDirty = false
     pendingRefresh = false
@@ -3821,10 +3825,10 @@ local function AddButtonIcon(button, texturePath)
     end
 end
 
-local function CreateSearchBox(parent, onChanged)
+local function CreateSearchBox(parent, onChanged, topY)
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     box:SetHeight(20)
-    box:SetPoint("TOPLEFT", PADDING + 6, -86)
+    box:SetPoint("TOPLEFT", PADDING + 6, topY or -86)
     box:SetAutoFocus(false)
     -- Dark inset search field like the WoW Forever bag: hide
     -- the InputBoxTemplate border art and use a dark backdrop
@@ -3935,9 +3939,12 @@ local TYPE_FILTERS = {
     { label = "Quest", value = 4, icon = "quest" },
     { label = "Misc", value = 5, icon = "misc" },
 }
--- Category rows sit at the very top of the window, above
--- the title and search box, like Alan's reference photo:
--- quality first, item type below it.
+-- Category rows: on the Bank they sit at the very top of
+-- the window, above the title and search box (quality
+-- first, item type below it). On the Bags the same two
+-- rows live inside the Organization (Bag Settings) menu
+-- instead -- see BagConfig.CreateMenu -- so the Bags
+-- window top is just title + search.
 local FILTER_ROW_Y = { quality = -8, category = -30 }
 
 local function UpdateFilterButtons(filter)
@@ -3969,7 +3976,7 @@ end
 -- Stretch the filter rows to the window width (called from
 -- Refresh; skipped while the width is unchanged).
 LayoutFilterButtons = function(filter, width)
-    if not filter.buttons then return end
+    if not filter.buttons or filter.bfFixedLayout then return end
     if filter.bfLayoutWidth == width then return end
     filter.bfLayoutWidth = width
     local buttonWidth = (width - PADDING * 2 - 5 * 4) / 6
@@ -3984,10 +3991,19 @@ LayoutFilterButtons = function(filter, width)
     end
 end
 
--- Two compact toggle rows at the very top of the window,
--- above the title and search box: quality on top, type
--- below. Clicking the active filter (or All) clears it.
-local function CreateFilterButtons(parent, filter, onChanged)
+-- Two compact toggle rows: quality on top, type below.
+-- Clicking the active filter (or All) clears it. Without
+-- options the rows stretch across the window top (Bank,
+-- laid out by LayoutFilterButtons on refresh). With
+-- options.fixedWidth the rows are placed once, at that
+-- width, inside the given panel (the Bags rows inside
+-- the Organization menu): options.mouseWindow is the
+-- window whose open state gates their mouse, and
+-- options.rowY / options.x place them in the panel.
+local function CreateFilterButtons(parent, filter, onChanged, options)
+    options = options or {}
+    local mouseWindow = options.mouseWindow or parent
+    if options.fixedWidth then filter.bfFixedLayout = true end
     filter.buttons = { quality = {}, category = {} }
     local groups = {
         { key = "quality", defs = QUALITY_FILTERS },
@@ -4008,7 +4024,22 @@ local function CreateFilterButtons(parent, filter, onChanged)
             button:SetBackdropColor(0.08, 0.08, 0.08, 1)
             button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
             button.filterValue = def.value
-            RegisterMouseControl(parent, button)
+            if options.fixedWidth then
+                -- Explicitly above the Organization panels
+                -- (MEDIUM level 80), like every other menu
+                -- row: inherited layering left menu rows
+                -- unclickable before (see RaiseRow).
+                button:SetFrameStrata("MEDIUM")
+                button:SetFrameLevel(90)
+                local buttonWidth = (options.fixedWidth
+                    - (options.x or PADDING) * 2 - 5 * 4) / 6
+                button:SetWidth(buttonWidth)
+                button:SetPoint("TOPLEFT", parent, "TOPLEFT",
+                    (options.x or PADDING)
+                        + (i - 1) * (buttonWidth + 4),
+                    options.rowY[group.key])
+            end
+            RegisterMouseControl(mouseWindow, button)
             local text = button:CreateFontString(nil, "OVERLAY",
                 "GameFontNormalSmall")
             if def.icon then
@@ -4032,7 +4063,7 @@ local function CreateFilterButtons(parent, filter, onChanged)
                 end
             end
             button:SetScript("OnClick", function()
-                if not WindowIsOpen(parent) then return end
+                if not WindowIsOpen(mouseWindow) then return end
                 if filter[group.key] == def.value then
                     filter[group.key] = nil
                 else
@@ -4108,13 +4139,14 @@ end
 -- is open: closing disables the handle's mouse at once
 -- (registered mouse control), so a closed/invisible window
 -- still never blocks Healium.
-local function CreateDragHandle(window, save)
+local function CreateDragHandle(window, save, topY)
     local handle = CreateFrame("Frame", nil, window)
-    -- The drag strip follows the title bar, below the
-    -- category rows at the top, so it never covers the
-    -- filter buttons.
-    handle:SetPoint("TOPLEFT", 0, -48)
-    handle:SetPoint("TOPRIGHT", -34, -48)
+    -- The drag strip follows the title bar. On the Bank it
+    -- sits below the category rows at the top so it never
+    -- covers the filter buttons; on the Bags (categories
+    -- inside Organization) it is at the very top.
+    handle:SetPoint("TOPLEFT", 0, topY or -48)
+    handle:SetPoint("TOPRIGHT", -34, topY or -48)
     handle:SetHeight(36)
     handle:SetFrameStrata("MEDIUM")
     handle:SetFrameLevel(70)
@@ -4263,7 +4295,7 @@ local function ApplyWindowSkin(window)
     window:SetBackdropBorderColor(0.48, 0.38, 0.19, 1)
 end
 
-local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onIconClick)
+local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onIconClick, topOffset)
     -- Circular icon, top-left, like the Forever "Mochila"
     -- header, inside the minimap tracking ring. Bags uses
     -- the game's own backpack icon (cropped to hide the
@@ -4289,6 +4321,13 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onI
             local free, total = BagConfig.TotalFreeSlots()
             GameTooltip:AddLine(free .. "/" .. total
                 .. " free slots", 1, 1, 1)
+            if bagsFilter.quality ~= nil
+                or bagsFilter.category ~= nil then
+                -- The category rows live in the menu now, so
+                -- say here when one is dimming the grid.
+                GameTooltip:AddLine(
+                    "Category filter active", 1, 0.82, 0)
+            end
             GameTooltip:AddLine(
                 "<Click to view Bag Settings>", 0, 1, 0)
             GameTooltip:Show()
@@ -4299,7 +4338,7 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onI
     end
     iconFrame:SetWidth(34)
     iconFrame:SetHeight(34)
-    iconFrame:SetPoint("TOPLEFT", 6, -51)
+    iconFrame:SetPoint("TOPLEFT", 6, -51 + (topOffset or 0))
     local icon = iconFrame:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("TOPLEFT", 8, -8)
     icon:SetPoint("BOTTOMRIGHT", -8, 8)
@@ -4314,7 +4353,7 @@ local function CreateTitleBar(window, text, iconPath, withVersion, cropIcon, onI
 
     local title = window:CreateFontString(nil, "OVERLAY",
         "GameFontNormalLarge")
-    title:SetPoint("TOP", window, "TOP", 0, -56)
+    title:SetPoint("TOP", window, "TOP", 0, -56 + (topOffset or 0))
     title:SetJustifyH("CENTER")
     title:SetTextColor(1, 0.82, 0.25)
     title:SetText(text)
@@ -4331,11 +4370,11 @@ end
 -- Close button: UIPanelCloseButton behavior with the classic
 -- art replaced by a gold FontAwesome fa-times on a dark red
 -- backdrop, WoW Forever style.
-local function CreateCloseButton(window, onClick)
+local function CreateCloseButton(window, onClick, topY)
     local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
     close:SetWidth(24)
     close:SetHeight(24)
-    close:SetPoint("TOPRIGHT", -6, -50)
+    close:SetPoint("TOPRIGHT", -6, topY or -50)
     close:SetNormalTexture(nil)
     close:SetPushedTexture(nil)
     close:SetDisabledTexture(nil)
@@ -4358,10 +4397,13 @@ end
 
 
 -- Organization menu, like the reference photo: a left panel
--- listing Backpack / Bag 1-4 and a right panel with
+-- listing Backpack / Bag 1-4, a right panel with
 -- "Assign to bag:" category checkboxes and "Ignore this
 -- bag:" Cleanup / Sell Junk checkboxes for the selected
--- bag. Plain frames only (no secure actions), parented to
+-- bag, and a full-width "Categories" panel below them
+-- holding the Bags quality/type filter rows (they used
+-- to sit on top of the Bags window). Plain frames only
+-- (no secure actions), parented to
 -- the Bags window so it fades/hides with it, but in the
 -- MEDIUM strata so it draws and clicks above the secure
 -- slot overlays (BACKGROUND) it covers. Every row is a
@@ -4513,8 +4555,8 @@ function BagConfig.CreateMenu(window)
 
     configMenu = CreateFrame("Frame", nil, window)
     configMenu:SetWidth(342)
-    configMenu:SetHeight(252)
-    configMenu:SetPoint("TOPLEFT", window, "TOPLEFT", 8, -112)
+    configMenu:SetHeight(334)
+    configMenu:SetPoint("TOPLEFT", window, "TOPLEFT", 8, -72)
     configMenu:EnableMouse(false)
     configMenu:Hide()
 
@@ -4713,6 +4755,24 @@ function BagConfig.CreateMenu(window)
     for _, def in ipairs(BagConfig.ignoreOptions) do
         CheckRow(def)
     end
+    -- Categories: the Bags quality/type filter rows, inside
+    -- the Organization menu under the assign/ignore panels
+    -- instead of on top of the Bags window. Same session
+    -- filter state and dimming as before; clicking a row
+    -- here dims the grid behind the menu, and closing the
+    -- menu shows the result. The Bank keeps its own rows
+    -- on top of the Bank window.
+    local categories = Panel(342, 78)
+    categories:SetPoint("TOPLEFT", left, "BOTTOMLEFT", 0, -4)
+    Heading(categories, "Categories", -8)
+    CreateFilterButtons(categories, bagsFilter, function()
+        RefreshDimming(frame, buttons, searchText, bagsFilter)
+    end, {
+        mouseWindow = window,
+        fixedWidth = 342,
+        x = 10,
+        rowY = { quality = -30, category = -52 },
+    })
     BagConfig.RefreshMenu()
 end
 
@@ -4770,11 +4830,16 @@ local function CreateMainFrame()
     -- SetBagsEscEnabled. ApplyCombatOpenMode maintains the
     -- UISpecialFrames entry from here on.
 
+    -- Compact Bags header (title + search only): the
+    -- quality/type category filters live inside the
+    -- Organization menu (BagConfig.CreateMenu), not on
+    -- top of the window. The Bank header below keeps its
+    -- filter rows on top, unchanged.
     CreateTitleBar(frame, "Bags",
         "Interface\\Icons\\INV_Misc_Bag_08", true, true,
-        BagConfig.ToggleMenu)
-    CreateDragHandle(frame, SavePosition)
-    CreateCloseButton(frame, function() HideWindow(frame) end)
+        BagConfig.ToggleMenu, 45)
+    CreateDragHandle(frame, SavePosition, -2)
+    CreateCloseButton(frame, function() HideWindow(frame) end, -5)
 
     CreateScrollArea(frame, SavePosition)
 
@@ -4783,10 +4848,7 @@ local function CreateMainFrame()
         -- Typing only re-dims slots; it never re-lays-out
         -- the grid or re-seats secure overlays per keystroke.
         RefreshDimming(frame, buttons, searchText, bagsFilter)
-    end)
-    CreateFilterButtons(frame, bagsFilter, function()
-        RefreshDimming(frame, buttons, searchText, bagsFilter)
-    end)
+    end, -42)
     BagConfig.CreateMenu(frame)
 
     footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")

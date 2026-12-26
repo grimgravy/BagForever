@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.21
+Version: 1.5.22
 
 ## Install
 
@@ -39,12 +39,17 @@ Version: 1.5.21
   name and non-matching items dim out. A gold FontAwesome magnifying-glass icon in a dark inset field
   marks the box (click it to focus); the x button or Esc clears
   the search.
-- **Quality and type filters** at the very top of both
-  windows, above the title and search box: quality (All, Poor, Common, Uncommon, Rare, Epic+) and
-  type (All, Equip, Consum., Trade, Quest, Misc — each with a
-  gold FontAwesome icon: shield, flask, cubes, document,
+- **Quality and type category filters**: quality (All, Poor,
+  Common, Uncommon, Rare, Epic+) and type (All, Equip,
+  Consum., Trade, Quest, Misc — each with a gold
+  FontAwesome icon: shield, flask, cubes, document,
   ellipsis; the icon dims when the filter is not selected).
-  Filters combine
+  On the Bags window these rows live inside the Bag
+  Settings (Organization) menu, in the **Categories**
+  panel under Assign/Ignore, so the top of the Bags
+  window is just title and search; on the Bank window
+  they stay at the very top, above the title and search
+  box. Filters combine
   with the text search — an item must match all of them to stay
   lit. Click the active filter again (or All) to clear it. The
   selected filter is outlined in gold; choices last for the
@@ -104,7 +109,9 @@ Version: 1.5.21
   panel shows **Assign to bag:** checkboxes (Equipment,
   Consumables, Trade Goods, Junk, Quest Items, Reagents)
   and **Ignore this bag:** checkboxes (Cleanup, Sell Junk),
-  like the reference photo. Settings are saved per
+  like the reference photo, with the **Categories**
+  quality/type filter rows in a panel below them.
+  Settings are saved per
   character. Assignments steer the player-clicked **Sort**:
   matching items are placed in the assigned bag first
   (overflow fills the remaining slots), unassigned bags take
@@ -582,3 +589,20 @@ single item; Ctrl+left-click dresses up.
   hover highlight, and a marked row shows its check
   with a gold label. Replace BagForever.lua AND
   BagForever.toc (keep the media folder) and /reload.
+
+- 1.5.22: the Bags quality/type category filters moved
+  inside the Bag Settings (Organization) menu. They now
+  sit in a **Categories** panel under the Assign to bag /
+  Ignore this bag panels (quality row on top, type row
+  below, same gold icons and gold selected outline), and
+  the top of the Bags window is just the title and
+  search box, with the grid starting higher. Same
+  session filter state and dimming: pick a category in
+  the menu, close it, and only matching items stay lit;
+  click the active filter again (or All) to clear it.
+  Organization assignments, Convert to separate/combined
+  bags, blue selected-slot highlight, Sort/Sell junk,
+  stock shortcuts and secure Feed Pet targeting are
+  unchanged, and the Bank window keeps its category
+  rows on top. Replace BagForever.lua AND BagForever.toc
+  (keep the media folder) and /reload.
