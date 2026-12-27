@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.28
+Version: 1.5.29
 
 ## Install
 
@@ -248,10 +248,16 @@ Version: 1.5.28
   plain slots only out of combat and merely fade with the
   window in combat. They sit in the BACKGROUND strata (below
   Healium), like the windows. That leaves these tradeoffs:
-  opening the bags in combat after closing them out of combat
-  leaves the overlays mouse-disabled until combat ends —
-  tooltips and left-click work at once on the plain slots,
-  secure right-click use waits; closing or moving/scaling a
+  opening the bags in combat with the bag key (B /
+  Shift+B / F8-F11, or whatever those actions are bound
+  to) flips a secure layer holding the preset Bags
+  overlays, so right-click use — health/mana potions,
+  flasks, elixirs, transform items — works immediately
+  even when the bags were closed before combat (1.5.29).
+  Opening in combat by clicking the bag bar or with the
+  slash command shows the plain window first and the
+  secure layer catches up on the next bag-key press;
+  closing or moving/scaling a
   window in combat leaves the invisible overlays
   mouse-enabled at the old slot positions until combat ends
   (Healium still wins clicks there, but a right click exactly
@@ -276,6 +282,9 @@ Version: 1.5.28
     shown internally and opening/closing only changes its
     transparency, so B, the bag bar and the close button work
     instantly in combat, with the grid already laid out.
+    The bag keys also flip the secure overlay layer, so
+    consumables are right-click usable in combat right
+    after opening with B.
     There is no invisible click blocker: plain slot hit rects
     shrink to nothing while closed, so clicks pass through to
     creatures, Healium, Addon Control and Lua error windows
@@ -684,5 +693,24 @@ single item; Ctrl+left-click dresses up.
   combined bags, blue selected slots, Sort/Sell
   junk, stock shortcuts and secure Feed Pet
   targeting are unchanged. Replace BagForever.lua
+  AND BagForever.toc (keep the media folder) and
+  /reload.
+- 1.5.29: combat-usable items fix. Opening the bags
+  already in combat after closing them out of combat
+  left the secure right-click overlays mouse-disabled
+  until combat ended, so health/mana potions, flasks,
+  elixirs and transform items could not be used. The
+  Bags overlays now live under a secure layer with
+  mouse/hit rects preset out of combat, and the bag
+  keys (Open All Bags / Toggle Backpack / Toggle Bag
+  1-4, as bound) flip that layer through a secure
+  toggle button, so B in combat opens the bags with
+  right-click use working at once. The layer is hidden
+  while the bags are closed, so there is still no
+  invisible click blocker over Healium/world. Opening
+  in combat from the bag bar or slash command shows
+  the window and the layer catches up on the next
+  bag-key press. Clean mode and default-bags mode
+  keep the stock key path. Replace BagForever.lua
   AND BagForever.toc (keep the media folder) and
   /reload.

@@ -1,4 +1,4 @@
--- BagForever 1.5.28: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.29: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.28"
+local VERSION = "1.5.29"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -110,11 +110,17 @@ local LayoutFilterButtons
 -- are positioned over the plain slots and given mouse /
 -- hit rects only out of combat (SyncSecureOverlays), and
 -- in combat they only fade with the window (SetAlpha is
--- allowed on secure frames). Tradeoffs: opening in combat
--- after closing out of combat leaves the overlays
--- mouse-disabled until combat ends (the plain slots still
--- show tooltips and take left clicks at the right place;
--- secure right-click use waits), closing or moving the
+-- allowed on secure frames). 1.5.29: the Bags overlays
+-- live under a secure layer whose visibility a secure
+-- toggle button flips from the bag keybinds (see
+-- EnsureSecureLayer), with mouse/hit rects preset out of
+-- combat, so opening the bags already in combat with the
+-- bag key makes potions/flasks/elixirs/transform items
+-- right-click usable at once. Remaining tradeoffs:
+-- opening in combat by bag-bar click or slash command
+-- (insecure paths) shows the plain window but the secure
+-- layer catches up on the next bag-key press, and
+-- closing or moving the
 -- window in combat leaves the invisible overlays
 -- mouse-enabled at the old slot positions until combat
 -- ends (they sit in the BACKGROUND strata, below Healium,
@@ -125,6 +131,15 @@ local LayoutFilterButtons
 -- ends. overlaysStale marks a window moved/scaled in
 -- combat so its overlays stay faded until that re-sync.
 local overlaysStale = {}
+-- 1.5.29 secure layer/toggle (defined below, before the
+-- slot buttons): Bags overlays are children of the layer,
+-- preset mouse-enabled out of combat; the layer is hidden
+-- while the bags are closed, so there is still no
+-- invisible click blocker, and a secure toggle button
+-- bound to the bag keys shows/hides it even in combat.
+local secureLayer
+local secureToggle
+local ApplySecureToggleBindings
 local deferredActions = {}
 local pendingRefresh = false
 local pendingBankRefresh = false
@@ -727,6 +742,19 @@ local function SyncSecureOverlays(window)
         return
     end
     local open = WindowIsOpen(window)
+    -- Bags secure layer follows the open state out of
+    -- combat (in combat only the secure toggle flips it,
+    -- so an insecure open/close there leaves it for the
+    -- next bag-key press / combat end to settle).
+    if window == frame and secureLayer
+        and not InCombatLockdown() then
+        local layerShown = open and not GetDB().useDefault
+        if layerShown and not secureLayer:IsShown() then
+            secureLayer:Show()
+        elseif not layerShown and secureLayer:IsShown() then
+            secureLayer:Hide()
+        end
+    end
     local store = (window == bankFrame) and bankButtons or buttons
     local scroll = window.scroll
     local lockdown = InCombatLockdown()
@@ -832,10 +860,20 @@ local function SyncSecureOverlays(window)
                             "BOTTOMLEFT", left, top)
                     end
                 end
-                if overlay.bfSyncMouseActive ~= active then
-                    overlay.bfSyncMouseActive = active
-                    overlay:EnableMouse(active)
-                    if active then
+                -- Bags overlays stay mouse-preset while in
+                -- view even when closed: the secure layer
+                -- hides them then, and showing the layer in
+                -- combat (bag key) makes right-click use
+                -- work at once. Bank overlays keep the old
+                -- open-only mouse (banking is out of combat).
+                local overlayActive = active
+                if window == frame then
+                    overlayActive = inView
+                end
+                if overlay.bfSyncMouseActive ~= overlayActive then
+                    overlay.bfSyncMouseActive = overlayActive
+                    overlay:EnableMouse(overlayActive)
+                    if overlayActive then
                         overlay:SetHitRectInsets(0, 0, 0, 0)
                     else
                         overlay:SetHitRectInsets(
@@ -1164,6 +1202,9 @@ local function ApplyCombatOpenMode()
         -- Default-bags mode owns the frame state (really
         -- hidden); just keep Esc off and overlays inert.
         SyncSecureOverlays(frame)
+        if ApplySecureToggleBindings then
+            ApplySecureToggleBindings()
+        end
         return
     end
     bagsFrameHidden = false
@@ -1190,6 +1231,9 @@ local function ApplyCombatOpenMode()
             end
             SyncBagsWindow()
         end
+    end
+    if ApplySecureToggleBindings then
+        ApplySecureToggleBindings()
     end
 end
 
@@ -2398,6 +2442,32 @@ local function ButtonOnEnter(self)
     ShowCompareTooltips(plain)
 end
 
+-- Secure layer holding the Bags slot overlays, plus the
+-- secure toggle button the bag keys click. Created out of
+-- combat only (slot creation / first toggle setup); the
+-- layer starts hidden and SyncSecureOverlays shows it
+-- while the bags are open. The toggle's _onclick snippet
+-- runs in the secure environment, so it can show/hide the
+-- layer during combat lockdown; its PostClick (insecure)
+-- then syncs the plain window to the layer's new state,
+-- which also self-heals an earlier insecure open/close
+-- (bag-bar click, slash command, close button) on the
+-- next bag-key press instead of toggling the wrong way.
+local function EnsureSecureLayer()
+    if secureLayer then return secureLayer end
+    if InCombatLockdown() then return nil end
+    secureLayer = CreateFrame("Frame",
+        "BagForeverSecureLayer", UIParent,
+        "SecureHandlerStateTemplate")
+    secureLayer:SetWidth(1)
+    secureLayer:SetHeight(1)
+    secureLayer:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+    secureLayer:SetFrameStrata("BACKGROUND")
+    secureLayer:EnableMouse(false)
+    secureLayer:Hide()
+    return secureLayer
+end
+
 -- Create one slot: a plain visual button inside the window
 -- plus its secure UIParent overlay. Only ever called from
 -- LayoutGrid during an out-of-combat refresh, so creating
@@ -2519,8 +2589,16 @@ local function CreateSlotButton(parent, store, index)
     -- overlay left at the old position by a move in combat.
     -- Bank overlays sit above bag overlays, matching the
     -- bank window opening next to (and over) the bags.
+    local overlayParent = UIParent
+    if store == buttons then
+        -- Bags overlay: child of the secure layer (still
+        -- anchored to UIParent by SyncSecureOverlays, never
+        -- into the plain window), so the secure toggle can
+        -- show/hide every preset overlay in combat.
+        overlayParent = EnsureSecureLayer() or UIParent
+    end
     local overlay = CreateFrame("Button", name .. "Secure",
-        UIParent, "SecureActionButtonTemplate")
+        overlayParent, "SecureActionButtonTemplate")
     overlay.bfWindow = button.bfWindow
     overlay.plainButton = button
     button.secureOverlay = overlay
@@ -3731,6 +3809,97 @@ local function Toggle()
             SyncRightClickContexts()
         end
         Refresh()
+    end
+end
+
+-- Secure bag-key toggle (1.5.29). The bag keys
+-- (OPENALLBAGS / TOGGLEBACKPACK / TOGGLEBAG1-4, whatever
+-- the player bound them to) get override bindings to this
+-- button while combat-open mode is on and BagForever owns
+-- the bags, so pressing B already in combat flips the
+-- secure layer in the secure environment and the preset
+-- overlays are clickable immediately -- health/mana
+-- potions, flasks, elixirs and transform items usable
+-- with right-click like the stock bags. Out of combat it
+-- behaves exactly like the old Toggle path. Clean mode
+-- and default-bags mode clear the overrides and keep the
+-- stock key path (clean mode opening in combat still
+-- waits for combat end, by design).
+local function SecureTogglePostClick()
+    if not frame or GetDB().useDefault then return end
+    local layerShown = secureLayer and secureLayer:IsShown()
+    if PlaySound then
+        PlaySound(layerShown and "igBackPackOpen"
+            or "igBackPackClose")
+    end
+    if layerShown then
+        ShowWindow(frame)
+        if not InCombatLockdown() then
+            SyncRightClickContexts()
+        end
+        Refresh()
+    else
+        HideWindow(frame)
+        if sortState and sortState.kind == "bags" then
+            StopSort("Sort stopped.")
+        end
+    end
+end
+
+local function EnsureSecureToggle()
+    if secureToggle then return secureToggle end
+    if InCombatLockdown() then return nil end
+    local layer = EnsureSecureLayer()
+    if not layer then return nil end
+    secureToggle = CreateFrame("Button",
+        "BagForeverSecureToggle", UIParent,
+        "SecureHandlerClickTemplate")
+    secureToggle:SetWidth(1)
+    secureToggle:SetHeight(1)
+    secureToggle:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+    secureToggle:SetAlpha(0)
+    secureToggle:EnableMouse(false)
+    secureToggle:RegisterForClicks("AnyUp")
+    secureToggle:SetFrameRef("layer", layer)
+    secureToggle:SetAttribute("_onclick", [[
+        local layer = self:GetFrameRef("layer")
+        if layer then
+            if layer:IsShown() then
+                layer:Hide()
+            else
+                layer:Show()
+            end
+        end
+    ]])
+    secureToggle:SetScript("PostClick", SecureTogglePostClick)
+    return secureToggle
+end
+
+ApplySecureToggleBindings = function()
+    -- Binding changes are protected in combat from
+    -- insecure code; settle them when combat ends.
+    if InCombatLockdown() then
+        DeferOrRun(ApplySecureToggleBindings,
+            "secureToggleBindings")
+        return
+    end
+    local toggle = EnsureSecureToggle()
+    if not toggle then return end
+    ClearOverrideBindings(toggle)
+    if GetDB().useDefault or not CombatOpenEnabled() then
+        return
+    end
+    local seen = {}
+    for _, action in ipairs({ "OPENALLBAGS",
+        "TOGGLEBACKPACK", "TOGGLEBAG1", "TOGGLEBAG2",
+        "TOGGLEBAG3", "TOGGLEBAG4" }) do
+        for _, key in ipairs({ GetBindingKey(action) }) do
+            if key and not seen[key] then
+                seen[key] = true
+                SetOverrideBindingClick(toggle, false, key,
+                    "BagForeverSecureToggle")
+            end
+        end
     end
 end
 
@@ -5362,7 +5531,16 @@ loader:RegisterEvent("GUILDBANKFRAME_CLOSED")
 -- Ctrl press/release while hovering a slot toggles the inspect
 -- cursor without needing mouse movement.
 loader:RegisterEvent("MODIFIER_STATE_CHANGED")
+loader:RegisterEvent("UPDATE_BINDINGS")
 loader:SetScript("OnEvent", function(_, event, ...)
+    if event == "UPDATE_BINDINGS" then
+        -- Player rebound a bag key: re-point the secure
+        -- toggle overrides (deferred under lockdown).
+        if ApplySecureToggleBindings then
+            ApplySecureToggleBindings()
+        end
+        return
+    end
     if event == "MODIFIER_STATE_CHANGED" then
         -- Fires for every modifier press/release all
         -- session; with no slot hovered there is no cursor
@@ -5500,6 +5678,9 @@ loader:SetScript("OnEvent", function(_, event, ...)
     CreateMainFrame()
     CreateBankFrame()
     InstallHooks()
+    if ApplySecureToggleBindings then
+        ApplySecureToggleBindings()
+    end
     SyncRightClickContexts()
     loader:UnregisterEvent("ADDON_LOADED")
 end)
@@ -5563,6 +5744,9 @@ SlashCmdList["BAGFOREVER"] = function(msg)
                 bankClosingFromEvent = false
                 if RestoreDefaultBank then RestoreDefaultBank() end
             end
+            -- Clear the secure bag-key overrides too
+            -- (deferred under lockdown by Apply itself).
+            DeferOrRun(ApplyCombatOpenMode, "combatOpenMode")
         else
             Print("BagForever enabled on the B key and bag bar.")
             bagsFrameHidden = false
@@ -5638,6 +5822,7 @@ SlashCmdList["BAGFOREVER"] = function(msg)
                 and frame.bfDragHandle.IsMouseEnabled
                 and frame.bfDragHandle:IsMouseEnabled())
             .. " dragging=" .. tostring(dragDirectWindow ~= nil)
+            .. " secureLayer=" .. tostring(secureLayer and secureLayer:IsShown())
             .. " overlaysStale=" .. tostring(
                 frame and overlaysStale[frame] or false)
             .. " overlayMouse=" .. tostring(sample
