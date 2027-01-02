@@ -6,7 +6,7 @@ bags — backpack plus bags 1–4 — are shown in one "Bags" window with
 a search box, instead of one window per bag, and the bank gets a
 matching "Bank" window. UI text is in English.
 
-Version: 1.5.29
+Version: 1.5.30
 
 ## Install
 
@@ -110,7 +110,9 @@ Version: 1.5.29
   the **Convert to separate bags** row, which switches
   the Bags window from one combined grid to one titled
   panel per equipped bag (Backpack, Bag 1-4, each with
-  its free/total slots), stacked in the same window;
+  its free/total slots), packed into side-by-side
+  columns in the same window (balanced heights,
+  capped by screen width);
   the row then reads **Convert to combined bags** to
   switch back. The separate/combined choice is saved
   per character, and search, filters, Sort and Sell
@@ -714,3 +716,17 @@ single item; Ctrl+left-click dresses up.
   keep the stock key path. Replace BagForever.lua
   AND BagForever.toc (keep the media folder) and
   /reload.
+
+- 1.5.30: separate-bags layout fix. Convert to
+  separate bags no longer stacks every bag panel in
+  one tall narrow column that filled the screen
+  height and squeezed the footer text under Sort/
+  Sell junk; the titled panels now sit in balanced
+  side-by-side columns (two columns for backpack +
+  bags 1-4, more on short screens, never wider than
+  the screen), and the footer drops its words on a
+  narrow window instead of overlapping the buttons.
+  Search, filters, Sort/Sell junk, secure overlays
+  and combat behavior are unchanged. Replace
+  BagForever.lua AND BagForever.toc (keep the media
+  folder) and /reload.

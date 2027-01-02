@@ -1,4 +1,4 @@
--- BagForever 1.5.29: single-window bags for WoW 3.3.5a (Interface 30300)
+-- BagForever 1.5.30: single-window bags for WoW 3.3.5a (Interface 30300)
 -- All equipped bags (backpack + bags 1-4) in one "Bags" window and
 -- the bank (bank container + bank bags) in a matching "Bank" window,
 -- both with a search box and quality/type filters, WoW Forever
@@ -36,7 +36,7 @@ local ADDON_NAME = "BagForever"
 -- Keep this, the .toc Version and the README in sync;
 -- /bagforever debug reports the .toc version too, so a
 -- stale .toc is visible instead of silently believed.
-local VERSION = "1.5.29"
+local VERSION = "1.5.30"
 local REPO_URL = "https://github.com/grimgravy/BagForever"
 
 local SLOT_SIZE = 37
@@ -2706,7 +2706,8 @@ end
 -- free slot count. Flat grid in bag order, or -- with
 -- separateBags (the Bag Settings menu's "Convert to
 -- separate bags") -- one titled panel per equipped bag,
--- stacked in the same scroll area. The window height is
+-- packed into side-by-side columns in the same scroll
+-- area. The window height is
 -- clamped to the screen and the grid scrolls (mouse wheel /
 -- scrollbar) when the content is taller; the scrollbar hides
 -- when everything fits. Geometry (window/scroll size, button
@@ -2719,13 +2720,29 @@ local SEPARATE = { headerHeight = 24, panelGap = 8,
         "Bag 3", "Bag 4" } }
 local function LayoutGrid(window, store, slots, slotsSig, text,
         headerHeight, cols, filter, separateBags)
-    local gridWidth = cols * SLOT_SIZE + (cols - 1) * SLOT_GAP
+    local panelWidth = cols * SLOT_SIZE + (cols - 1) * SLOT_GAP
         + (separateBags and 8 or 0)
+    local gridWidth = panelWidth
     local child = window.scrollChild
+
+    -- Clamp the visible grid height to the screen. Computed
+    -- before the separate-bag packing below, which needs to
+    -- know how tall one column of panels may grow.
+    local maxWindowHeight = UIParent:GetHeight() * 0.92
+        * UIParent:GetEffectiveScale() / window:GetEffectiveScale()
+    local maxContent = math.max(SLOT_SIZE,
+        maxWindowHeight - headerHeight - FOOTER_HEIGHT - PADDING)
+    local maxWindowWidth = UIParent:GetWidth() * 0.96
+        * UIParent:GetEffectiveScale() / window:GetEffectiveScale()
 
     -- Separate mode: group the (already bag-ordered) slots
     -- into one section per bag that actually has slots, so
-    -- an unequipped bag shows no empty panel.
+    -- an unequipped bag shows no empty panel. Panels are
+    -- packed into side-by-side columns (balanced heights,
+    -- capped by the screen width) instead of one tall
+    -- stack: five 24-slot bags in a single column filled
+    -- the whole screen height in a narrow window and
+    -- squeezed the footer text under Sort/Sell junk.
     local sections, sectionByBag
     local rows = math.max(1, math.ceil(#slots / cols))
     local contentHeight = rows * SLOT_SIZE + (rows - 1) * SLOT_GAP
@@ -2740,24 +2757,54 @@ local function LayoutGrid(window, store, slots, slotsSig, text,
             end
             section.count = section.count + 1
         end
-        local y = 0
+        local stackedHeight = 0
         for _, section in ipairs(sections) do
             local sectionRows = math.ceil(section.count / cols)
-            section.y = y
             section.height = SEPARATE.headerHeight
                 + sectionRows * SLOT_SIZE
                 + (sectionRows - 1) * SLOT_GAP + 6
-            y = y + section.height + SEPARATE.panelGap
+            stackedHeight = stackedHeight + section.height
+                + SEPARATE.panelGap
         end
-        contentHeight = math.max(SLOT_SIZE,
-            y - SEPARATE.panelGap)
+        stackedHeight = math.max(SLOT_SIZE,
+            stackedHeight - SEPARATE.panelGap)
+        -- Two columns as soon as there is more than one
+        -- bag (like stock separate bag windows side by
+        -- side), more when even that would overflow the
+        -- screen height; never wider than the screen.
+        local maxColumns = math.max(1, math.floor(
+            (maxWindowWidth - PADDING * 2 + SEPARATE.panelGap)
+            / (panelWidth + SEPARATE.panelGap)))
+        local columns = math.min(#sections, maxColumns,
+            math.max(#sections > 1 and 2 or 1,
+                math.ceil(stackedHeight / maxContent)))
+        columns = math.max(1, columns)
+        local targetHeight = math.ceil(stackedHeight / columns)
+        local column, y = 1, 0
+        contentHeight = SLOT_SIZE
+        for index, section in ipairs(sections) do
+            -- Break by the panel midpoint so the columns
+            -- end up balanced (backpack+2 bags / 2 bags)
+            -- instead of 2 panels against 3.
+            if y > 0 and column < columns
+                and y + section.height / 2 > targetHeight
+                and (#sections - index + 1)
+                    >= (columns - column) then
+                column = column + 1
+                y = 0
+            end
+            section.x = (column - 1)
+                * (panelWidth + SEPARATE.panelGap)
+            section.y = y
+            y = y + section.height + SEPARATE.panelGap
+            if y - SEPARATE.panelGap > contentHeight then
+                contentHeight = y - SEPARATE.panelGap
+            end
+        end
+        gridWidth = column * panelWidth
+            + (column - 1) * SEPARATE.panelGap
     end
 
-    -- Clamp the visible grid height to the screen.
-    local maxWindowHeight = UIParent:GetHeight() * 0.92
-        * UIParent:GetEffectiveScale() / window:GetEffectiveScale()
-    local maxContent = math.max(SLOT_SIZE,
-        maxWindowHeight - headerHeight - FOOTER_HEIGHT - PADDING)
     local visibleHeight = math.min(contentHeight, maxContent)
     local scrolling = contentHeight > visibleHeight + 1
     local scrollWidth = gridWidth + (scrolling and 22 or 0)
@@ -2779,6 +2826,25 @@ local function LayoutGrid(window, store, slots, slotsSig, text,
     if layoutChanged then
         window:SetWidth(width)
         window:SetHeight(height)
+        -- A wider layout (separate-bag columns) must not
+        -- grow off the screen edge the window was parked
+        -- against; slide it back inside. Layout only runs
+        -- out of combat, so re-anchoring is safe here.
+        local screenW = maxWindowWidth / 0.96
+        local screenH = maxWindowHeight / 0.92
+        local left, top = window:GetLeft(), window:GetTop()
+        if left and top then
+            local clampedLeft = math.max(0,
+                math.min(left, screenW - width))
+            local clampedTop = math.max(height,
+                math.min(top, screenH))
+            if clampedLeft ~= left or clampedTop ~= top then
+                window:ClearAllPoints()
+                window:SetPoint("TOPLEFT", UIParent,
+                    "TOPLEFT", clampedLeft,
+                    clampedTop - screenH)
+            end
+        end
         window.bfHeaderHeight = headerHeight
         scroll:ClearAllPoints()
         scroll:SetPoint("TOPLEFT", window, "TOPLEFT",
@@ -2846,8 +2912,8 @@ local function LayoutGrid(window, store, slots, slotsSig, text,
             if layoutChanged then
                 panel:ClearAllPoints()
                 panel:SetPoint("TOPLEFT", child, "TOPLEFT",
-                    0, -section.y)
-                panel:SetWidth(gridWidth)
+                    section.x or 0, -section.y)
+                panel:SetWidth(panelWidth)
                 panel:SetHeight(section.height)
             end
             local name = SEPARATE.names[section.bag]
@@ -2898,8 +2964,10 @@ local function LayoutGrid(window, store, slots, slotsSig, text,
                     * (SLOT_SIZE + SLOT_GAP)
             end
             button:ClearAllPoints()
+            local sectionX = separateBags
+                and (sectionByBag[entry.bag].x or 0) or 0
             button:SetPoint("TOPLEFT", child, "TOPLEFT",
-                (separateBags and 4 or 0)
+                sectionX + (separateBags and 4 or 0)
                     + col * (SLOT_SIZE + SLOT_GAP), -y)
             window.bfButtonMap[entry.bag .. ":" .. entry.slot] =
                 button
@@ -2932,10 +3000,15 @@ local function UpdateBagsFooter()
     else
         moneyText = tostring(money)
     end
+    -- Narrow window (one 8-column panel): money + free
+    -- count + Sort/Sell junk do not fit side by side, so
+    -- drop the words instead of sliding under the buttons.
+    local compact = (frame:GetWidth() or 0) < 440
     local text = moneyText .. "   "
         .. "|TInterface\\AddOns\\BagForever\\media\\slots:14:14|t "
         .. "|cffaaaaaa" .. frame.bfFreeSlots .. "/"
-        .. frame.bfTotalSlots .. " free slots|r"
+        .. frame.bfTotalSlots
+        .. (compact and "|r" or " free slots|r")
     if frame.bfFooterText ~= text then
         frame.bfFooterText = text
         footerText:SetText(text)
@@ -3042,6 +3115,11 @@ local function Refresh()
     local searchWidth = width - PADDING * 2 - 24
     if searchBox:GetWidth() ~= searchWidth then
         searchBox:SetWidth(searchWidth)
+    end
+    if footerText then
+        -- Keep the footer text clear of Sort/Sell junk.
+        footerText:SetWidth(math.max(60,
+            width - PADDING * 2 - 178))
     end
     UpdateBagsFooter()
     bagsDirty = false
